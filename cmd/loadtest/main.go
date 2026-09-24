@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type headerFlags map[string]string
@@ -46,6 +48,7 @@ type config struct {
 	rate        float64
 	timeout     time.Duration
 	insecure    bool
+	metricsAddr string
 
 	ramp           bool
 	rampStart      int
@@ -252,8 +255,16 @@ func run(args []string) error {
 
 	client := newClient(cfg)
 
+	var m *metrics
+	if cfg.metricsAddr != "" {
+		reg := prometheus.NewRegistry()
+		m = newMetrics(reg)
+		serveMetrics(cfg.metricsAddr, reg)
+		fmt.Printf("Metrics:      http://%s/metrics\n", cfg.metricsAddr)
+	}
+
 	if cfg.ramp {
-		return runRamp(client, cfg, body)
+		return runRamp(client, cfg, body, m)
 	}
 
 	if cfg.requests <= 0 && cfg.duration <= 0 {
@@ -285,7 +296,7 @@ func run(args []string) error {
 	fmt.Println()
 
 	start := time.Now()
-	st := executeLoad(ctx, client, cfg, body, cfg.concurrency, limiter, int64(cfg.requests))
+	st := executeLoad(ctx, client, cfg, body, cfg.concurrency, limiter, int64(cfg.requests), m)
 	elapsed := time.Since(start)
 
 	st.report(elapsed)
@@ -307,10 +318,15 @@ func newClient(cfg config) *http.Client {
 // executeLoad runs concurrency workers against cfg.url until ctx is done or,
 // if maxRequests > 0, that many requests have been sent. Results are recorded
 // into the returned stats.
-func executeLoad(ctx context.Context, client *http.Client, cfg config, body []byte, concurrency int, limiter *rateLimiter, maxRequests int64) *stats {
+func executeLoad(ctx context.Context, client *http.Client, cfg config, body []byte, concurrency int, limiter *rateLimiter, maxRequests int64, m *metrics) *stats {
 	st := newStats()
 	unlimited := maxRequests <= 0
 	remaining := maxRequests
+
+	if m != nil {
+		m.concurrency.Set(float64(concurrency))
+		defer m.concurrency.Set(0)
+	}
 
 	var wg sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
@@ -329,7 +345,9 @@ func executeLoad(ctx context.Context, client *http.Client, cfg config, body []by
 				if !limiter.wait(ctx) {
 					return
 				}
-				st.record(doRequest(ctx, client, cfg, body))
+				res := doRequest(ctx, client, cfg, body)
+				st.record(res)
+				m.record(res)
 			}
 		}()
 	}

@@ -21,6 +21,7 @@ loadtest -url <target> [flags]
 | `-rate`      | `0`     | Max requests/sec across all workers (0 = unlimited)         |
 | `-timeout`   | `10s`   | Per-request timeout                                          |
 | `-insecure`  | `false` | Skip TLS certificate verification                             |
+| `-metrics-addr` | `` | If set, expose Prometheus metrics at `http://<addr>/metrics`, e.g. `:9090` |
 
 Either `-n` or `-duration` (or both) must be set, unless `-ramp` is used.
 
@@ -60,3 +61,45 @@ go build -o loadtest ./cmd/loadtest
 docker build -t loadtest .
 docker run --rm loadtest -url https://example.com -c 50 -duration 30s -rate 200
 ```
+
+## Metrics
+
+Pass `-metrics-addr :9090` to expose a Prometheus `/metrics` endpoint while
+the test runs:
+
+```
+loadtest -url https://example.com -ramp -metrics-addr :9090
+```
+
+Exposed metrics:
+
+| Metric                              | Type      | Description                                            |
+|--------------------------------------|-----------|----------------------------------------------------------|
+| `loadtest_requests_total`            | counter   | Labeled by `outcome` (`success`, `error_status`, `error_transport`) |
+| `loadtest_request_duration_seconds`  | histogram | Per-request latency                                     |
+| `loadtest_response_bytes_total`      | counter   | Total response bytes read                                |
+| `loadtest_concurrency`               | gauge     | Active worker count for the current run/step             |
+| `loadtest_ramp_level`                | gauge     | Current ramp step (0 outside `-ramp` mode)                |
+
+## Monitoring stack (Grafana + Prometheus)
+
+`docker-compose.yml` wires up the load tester, Prometheus, and a
+provisioned Grafana dashboard so you can watch a ramp run live:
+
+```
+TARGET_URL=https://your-service.example.com docker-compose up --build
+```
+
+- Grafana: http://localhost:3000 (anonymous viewer access enabled; login `admin`/`admin` to edit)
+- Prometheus: http://localhost:9091
+- Raw metrics: http://localhost:9090/metrics
+
+If `TARGET_URL` is left unset, it defaults to a local `nginx` container
+bundled in the compose file, so `docker-compose up` works standalone as a
+demo of the dashboard. Other ramp parameters (`RAMP_START`, `RAMP_STEP`,
+`RAMP_MAX`, `RAMP_INTERVAL`, `BREAK_ERROR_RATE`) are also overridable via
+environment variables — see `docker-compose.yml`.
+
+The provisioned dashboard (`monitoring/grafana/dashboards/loadtest.json`)
+shows requests/sec by outcome, error rate, latency percentiles (p50/p90/p95/p99),
+concurrency/ramp level, and response throughput.

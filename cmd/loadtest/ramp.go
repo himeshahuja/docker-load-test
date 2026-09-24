@@ -10,8 +10,11 @@ import (
 // runRamp steps concurrency up over time, running each step for
 // cfg.rampInterval, until the observed error rate or p95 latency crosses the
 // configured break thresholds or cfg.rampMaxC is reached.
-func runRamp(client *http.Client, cfg config, body []byte) error {
+func runRamp(client *http.Client, cfg config, body []byte, m *metrics) error {
 	limiter := newRateLimiter(cfg.rate)
+	if m != nil {
+		defer m.rampLevel.Set(0)
+	}
 
 	fmt.Printf("Target:         %s %s\n", cfg.method, cfg.url)
 	fmt.Printf("Ramp:           %d -> %d, step %d, %s per step\n", cfg.rampStart, cfg.rampMaxC, cfg.rampStep, cfg.rampInterval)
@@ -29,9 +32,12 @@ func runRamp(client *http.Client, cfg config, body []byte) error {
 	var breakP95 time.Duration
 
 	for level := cfg.rampStart; level <= cfg.rampMaxC; level += cfg.rampStep {
+		if m != nil {
+			m.rampLevel.Set(float64(level))
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), cfg.rampInterval)
 		start := time.Now()
-		st := executeLoad(ctx, client, cfg, body, level, limiter, 0)
+		st := executeLoad(ctx, client, cfg, body, level, limiter, 0, m)
 		elapsed := time.Since(start)
 		cancel()
 

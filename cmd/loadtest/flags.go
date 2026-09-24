@@ -19,6 +19,7 @@ func newFlagSet(cfg *config) *flag.FlagSet {
 	fs.Float64Var(&cfg.rate, "rate", 0, "max requests per second across all workers (0 = unlimited)")
 	fs.DurationVar(&cfg.timeout, "timeout", 10*time.Second, "per-request timeout")
 	fs.BoolVar(&cfg.insecure, "insecure", false, "skip TLS certificate verification")
+	fs.StringVar(&cfg.metricsAddr, "metrics-addr", "", "if set, expose Prometheus metrics at http://<addr>/metrics (e.g. \":9090\")")
 
 	fs.BoolVar(&cfg.ramp, "ramp", false, "ramp concurrency up over time until the target breaks, instead of a fixed-load run")
 	fs.IntVar(&cfg.rampStart, "ramp-start", 5, "starting concurrency for -ramp")

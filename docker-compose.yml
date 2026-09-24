@@ -1,0 +1,58 @@
+services:
+  # Demo target: a plain nginx serving static content, so `docker-compose up`
+  # works out of the box. Point -url / TARGET_URL at your own service instead
+  # of load testing infrastructure you don't own.
+  target:
+    image: nginx:alpine
+    networks: [loadtest]
+
+  loadtest:
+    build: .
+    command:
+      - -url=${TARGET_URL:-http://target:80/}
+      - -ramp
+      - -ramp-start=${RAMP_START:-5}
+      - -ramp-step=${RAMP_STEP:-5}
+      - -ramp-max=${RAMP_MAX:-200}
+      - -ramp-interval=${RAMP_INTERVAL:-10s}
+      - -break-error-rate=${BREAK_ERROR_RATE:-0.1}
+      - -metrics-addr=:9090
+    ports:
+      - "9090:9090"
+    networks: [loadtest]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9091:9090"
+    networks: [loadtest]
+    depends_on:
+      - loadtest
+      - target
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks: [loadtest]
+    depends_on:
+      - prometheus
+
+networks:
+  loadtest:
+
+volumes:
+  prometheus-data:
+  grafana-data:
