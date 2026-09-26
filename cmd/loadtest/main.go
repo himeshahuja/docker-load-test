@@ -1,62 +1,33 @@
-// Command loadtest is a simple concurrent HTTP load testing tool.
+// Command loadtest simulates realistic mixed API traffic from a YAML config:
+// any number of target endpoints, each hit concurrently at its own
+// request rate, so a single run can model a real user's mix of calls
+// (e.g. a hot GET, an occasional POST, a rare admin endpoint).
 package main
 
 import (
 	"context"
 	"crypto/tls"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-type headerFlags map[string]string
-
-func (h headerFlags) String() string {
-	var parts []string
-	for k, v := range h {
-		parts = append(parts, k+": "+v)
-	}
-	return strings.Join(parts, ", ")
-}
-
-func (h headerFlags) Set(value string) error {
-	parts := strings.SplitN(value, ":", 2)
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid header %q, expected \"Key: Value\"", value)
-	}
-	h[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-	return nil
-}
-
-type config struct {
-	url         string
-	method      string
-	body        string
-	bodyFile    string
-	headers     headerFlags
-	concurrency int
-	requests    int
-	duration    time.Duration
-	rate        float64
-	timeout     time.Duration
-	insecure    bool
-	metricsAddr string
-
-	ramp           bool
-	rampStart      int
-	rampStep       int
-	rampMaxC       int
-	rampInterval   time.Duration
-	breakErrorRate float64
-	breakLatency   time.Duration
+// requestSpec describes the HTTP request a target sends on every hit.
+type requestSpec struct {
+	method  string
+	url     string
+	headers map[string]string
+	body    []byte
 }
 
 type result struct {
@@ -101,24 +72,6 @@ func (s *stats) record(r result) {
 	s.success++
 }
 
-// summary returns the total request count, error rate (0-1), and p95 latency
-// observed so far. It's used by ramp mode to decide whether a step broke.
-func (s *stats) summary() (total int64, errorRate float64, p95 time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	total = s.success + s.failed
-	if total > 0 {
-		errorRate = float64(s.failed) / float64(total)
-	}
-
-	sorted := make([]time.Duration, len(s.latencies))
-	copy(sorted, s.latencies)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	p95 = percentile(sorted, 95)
-	return
-}
-
 func percentile(sorted []time.Duration, p float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0
@@ -148,48 +101,43 @@ func (s *stats) report(elapsed time.Duration) {
 		avg = sum / time.Duration(len(sorted))
 	}
 
-	fmt.Println()
-	fmt.Println("=== Load Test Results ===")
-	fmt.Printf("Total requests:   %d\n", total)
-	fmt.Printf("Successful:       %d\n", s.success)
-	fmt.Printf("Failed:           %d\n", s.failed)
-	fmt.Printf("Total time:       %s\n", elapsed.Round(time.Millisecond))
+	fmt.Printf("  Total requests:   %d\n", total)
+	fmt.Printf("  Successful:       %d\n", s.success)
+	fmt.Printf("  Failed:           %d\n", s.failed)
 	if elapsed > 0 {
-		fmt.Printf("Requests/sec:     %.2f\n", float64(total)/elapsed.Seconds())
+		fmt.Printf("  Requests/sec:     %.2f\n", float64(total)/elapsed.Seconds())
 	}
-	fmt.Printf("Total bytes read: %d\n", s.bytesTotal)
-	fmt.Println()
-	fmt.Println("Latency:")
+	fmt.Printf("  Total bytes read: %d\n", s.bytesTotal)
 	if len(sorted) > 0 {
-		fmt.Printf("  min:  %s\n", sorted[0].Round(time.Microsecond))
-		fmt.Printf("  avg:  %s\n", avg.Round(time.Microsecond))
-		fmt.Printf("  p50:  %s\n", percentile(sorted, 50).Round(time.Microsecond))
-		fmt.Printf("  p90:  %s\n", percentile(sorted, 90).Round(time.Microsecond))
-		fmt.Printf("  p95:  %s\n", percentile(sorted, 95).Round(time.Microsecond))
-		fmt.Printf("  p99:  %s\n", percentile(sorted, 99).Round(time.Microsecond))
-		fmt.Printf("  max:  %s\n", sorted[len(sorted)-1].Round(time.Microsecond))
+		fmt.Printf("  Latency min/avg/p50/p90/p95/p99/max: %s / %s / %s / %s / %s / %s / %s\n",
+			sorted[0].Round(time.Microsecond),
+			avg.Round(time.Microsecond),
+			percentile(sorted, 50).Round(time.Microsecond),
+			percentile(sorted, 90).Round(time.Microsecond),
+			percentile(sorted, 95).Round(time.Microsecond),
+			percentile(sorted, 99).Round(time.Microsecond),
+			sorted[len(sorted)-1].Round(time.Microsecond))
 	} else {
 		fmt.Println("  no successful requests")
 	}
 
 	if len(s.statusCodes) > 0 {
-		fmt.Println()
-		fmt.Println("Status codes:")
 		codes := make([]int, 0, len(s.statusCodes))
 		for c := range s.statusCodes {
 			codes = append(codes, c)
 		}
 		sort.Ints(codes)
+		parts := make([]string, 0, len(codes))
 		for _, c := range codes {
-			fmt.Printf("  %d: %d\n", c, s.statusCodes[c])
+			parts = append(parts, fmt.Sprintf("%d=%d", c, s.statusCodes[c]))
 		}
+		fmt.Printf("  Status codes:     %s\n", strings.Join(parts, ", "))
 	}
 
 	if len(s.errors) > 0 {
-		fmt.Println()
-		fmt.Println("Errors:")
+		fmt.Println("  Errors:")
 		for msg, count := range s.errors {
-			fmt.Printf("  %s: %d\n", msg, count)
+			fmt.Printf("    %s: %d\n", msg, count)
 		}
 	}
 }
@@ -230,106 +178,99 @@ func main() {
 }
 
 func run(args []string) error {
-	cfg := config{headers: headerFlags{}}
-	fs := newFlagSet(&cfg)
+	fs := flag.NewFlagSet("loadtest", flag.ExitOnError)
+	configPath := fs.String("config", "", "path to YAML simulation config (required)")
+	metricsAddrFlag := fs.String("metrics-addr", "", "override metrics_addr from the config file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	if cfg.url == "" {
+	if *configPath == "" {
 		fs.Usage()
-		return fmt.Errorf("-url is required")
-	}
-	if cfg.concurrency <= 0 {
-		return fmt.Errorf("-c must be greater than 0")
+		return fmt.Errorf("-config is required")
 	}
 
-	body := []byte(cfg.body)
-	if cfg.bodyFile != "" {
-		data, err := os.ReadFile(cfg.bodyFile)
-		if err != nil {
-			return fmt.Errorf("reading body file: %w", err)
-		}
-		body = data
+	cfg, err := loadConfig(*configPath)
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
 	}
-
-	client := newClient(cfg)
+	if *metricsAddrFlag != "" {
+		cfg.MetricsAddr = *metricsAddrFlag
+	}
 
 	var m *metrics
-	if cfg.metricsAddr != "" {
+	if cfg.MetricsAddr != "" {
 		reg := prometheus.NewRegistry()
 		m = newMetrics(reg)
-		serveMetrics(cfg.metricsAddr, reg)
-		fmt.Printf("Metrics:      http://%s/metrics\n", cfg.metricsAddr)
+		serveMetrics(cfg.MetricsAddr, reg)
+		fmt.Printf("Metrics:      http://%s/metrics\n", cfg.MetricsAddr)
 	}
 
-	if cfg.ramp {
-		return runRamp(client, cfg, body, m)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if cfg.Duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.Duration)
+		defer cancel()
 	}
 
-	if cfg.requests <= 0 && cfg.duration <= 0 {
-		return fmt.Errorf("either -n (requests) or -duration must be set")
+	fmt.Printf("Targets:      %d\n", len(cfg.Targets))
+	for _, t := range cfg.Targets {
+		fmt.Printf("  - %-20s %-6s %-40s %.1f req/s (c=%d)\n", t.name, t.spec.method, t.spec.url, t.rate, t.concurrency)
 	}
-
-	limiter := newRateLimiter(cfg.rate)
-
-	var ctx context.Context
-	var cancel context.CancelFunc
-	if cfg.duration > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), cfg.duration)
+	if cfg.Duration > 0 {
+		fmt.Printf("Duration:     %s\n", cfg.Duration)
 	} else {
-		ctx, cancel = context.WithCancel(context.Background())
-	}
-	defer cancel()
-
-	fmt.Printf("Target:       %s %s\n", cfg.method, cfg.url)
-	fmt.Printf("Concurrency:  %d\n", cfg.concurrency)
-	if cfg.requests > 0 {
-		fmt.Printf("Requests:     %d\n", cfg.requests)
-	}
-	if cfg.duration > 0 {
-		fmt.Printf("Duration:     %s\n", cfg.duration)
-	}
-	if cfg.rate > 0 {
-		fmt.Printf("Rate limit:   %.2f req/s\n", cfg.rate)
+		fmt.Println("Duration:     until interrupted (Ctrl+C)")
 	}
 	fmt.Println()
 
 	start := time.Now()
-	st := executeLoad(ctx, client, cfg, body, cfg.concurrency, limiter, int64(cfg.requests), m)
+	results := runSimulation(ctx, cfg, m)
 	elapsed := time.Since(start)
 
-	st.report(elapsed)
+	fmt.Println()
+	fmt.Println("=== Load Test Results ===")
+	for _, t := range cfg.Targets {
+		fmt.Printf("\n--- %s (%s %s) ---\n", t.name, t.spec.method, t.spec.url)
+		results[t.name].report(elapsed)
+	}
 	return nil
 }
 
-func newClient(cfg config) *http.Client {
-	transport := &http.Transport{
-		MaxIdleConns:        cfg.concurrency * 2,
-		MaxIdleConnsPerHost: cfg.concurrency * 2,
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: cfg.insecure},
+// runSimulation runs every target concurrently, each with its own worker
+// pool and rate limiter, until ctx is done. It returns each target's stats
+// keyed by name.
+func runSimulation(ctx context.Context, cfg *simConfig, m *metrics) map[string]*stats {
+	results := make(map[string]*stats, len(cfg.Targets))
+	var wg sync.WaitGroup
+
+	for _, t := range cfg.Targets {
+		st := newStats()
+		results[t.name] = st
+
+		wg.Add(1)
+		go func(t target, st *stats) {
+			defer wg.Done()
+			client := newClient(t.insecure, t.timeout, t.concurrency)
+			limiter := newRateLimiter(t.rate)
+			runTarget(ctx, client, t, limiter, st, m)
+		}(t, st)
 	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   cfg.timeout,
-	}
+
+	wg.Wait()
+	return results
 }
 
-// executeLoad runs concurrency workers against cfg.url until ctx is done or,
-// if maxRequests > 0, that many requests have been sent. Results are recorded
-// into the returned stats.
-func executeLoad(ctx context.Context, client *http.Client, cfg config, body []byte, concurrency int, limiter *rateLimiter, maxRequests int64, m *metrics) *stats {
-	st := newStats()
-	unlimited := maxRequests <= 0
-	remaining := maxRequests
-
+// runTarget runs t.concurrency workers against t's request spec, each
+// gated by the shared rate limiter, until ctx is done.
+func runTarget(ctx context.Context, client *http.Client, t target, limiter *rateLimiter, st *stats, m *metrics) {
 	if m != nil {
-		m.concurrency.Set(float64(concurrency))
-		defer m.concurrency.Set(0)
+		m.concurrency.WithLabelValues(t.name).Set(float64(t.concurrency))
+		defer m.concurrency.WithLabelValues(t.name).Set(0)
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < concurrency; i++ {
+	for i := 0; i < t.concurrency; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -337,35 +278,41 @@ func executeLoad(ctx context.Context, client *http.Client, cfg config, body []by
 				if ctx.Err() != nil {
 					return
 				}
-				if !unlimited {
-					if atomic.AddInt64(&remaining, -1) < 0 {
-						return
-					}
-				}
 				if !limiter.wait(ctx) {
 					return
 				}
-				res := doRequest(ctx, client, cfg, body)
+				res := doRequest(ctx, client, t.spec)
 				st.record(res)
-				m.record(res)
+				m.record(t.name, res)
 			}
 		}()
 	}
 	wg.Wait()
-	return st
 }
 
-func doRequest(ctx context.Context, client *http.Client, cfg config, body []byte) result {
+func newClient(insecure bool, timeout time.Duration, concurrency int) *http.Client {
+	transport := &http.Transport{
+		MaxIdleConns:        concurrency * 2,
+		MaxIdleConnsPerHost: concurrency * 2,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: insecure},
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+	}
+}
+
+func doRequest(ctx context.Context, client *http.Client, spec requestSpec) result {
 	var bodyReader io.Reader
-	if len(body) > 0 {
-		bodyReader = strings.NewReader(string(body))
+	if len(spec.body) > 0 {
+		bodyReader = strings.NewReader(string(spec.body))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, cfg.method, cfg.url, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, spec.method, spec.url, bodyReader)
 	if err != nil {
 		return result{err: err}
 	}
-	for k, v := range cfg.headers {
+	for k, v := range spec.headers {
 		req.Header.Set(k, v)
 	}
 

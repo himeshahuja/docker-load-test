@@ -1,0 +1,46 @@
+# Simulation config. Run with:
+#   loadtest -config configs/simulation.example.yaml
+#
+# Each entry under `targets` is hit concurrently and independently at its
+# own rate, so together they simulate a realistic mix of real user traffic
+# (a hot homepage GET, a lighter search, a rare login POST, ...). There is
+# no limit on how many targets you can list. This is also the config
+# docker-compose.yml runs for the bundled Grafana/Prometheus demo.
+#
+# Request bodies must come from a file (`body_file`), not an inline
+# string — relative paths resolve against this config file's directory,
+# so payloads live in ./payloads next to it.
+
+duration: 0             # 0 or omit to run until Ctrl+C
+metrics_addr: ":9090"   # omit to disable the Prometheus /metrics endpoint
+timeout: 10s            # default per-request timeout, overridable per target
+insecure: false         # skip TLS certificate verification for all targets
+
+targets:
+  - name: homepage
+    url: http://target/
+    method: GET
+    rate: 20            # requests/sec
+    concurrency: 10      # worker pool size for this target (default 10)
+
+  - name: search
+    url: http://target/search?q=go
+    method: GET
+    rate: 50
+    headers:
+      Accept: "application/json"
+
+  - name: login
+    url: http://target/login
+    method: POST
+    rate: 2
+    timeout: 5s
+    headers:
+      Content-Type: "application/json"
+    body_file: payloads/login.json
+
+  - name: upload
+    url: http://target/upload
+    method: POST
+    rate: 1
+    body_file: payloads/upload.json

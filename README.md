@@ -1,105 +1,127 @@
 # loadtest
 
-A small concurrent HTTP load testing tool written in Go, packaged as a Docker image.
+A YAML-configurable HTTP traffic simulator written in Go, packaged as a
+Docker image. Instead of hammering one URL, a single run drives any number
+of independent target endpoints concurrently, each at its own request
+rate — modeling a realistic mix of real user traffic (a hot homepage GET, a
+lighter search endpoint, a rare login POST, ...) rather than a single
+repeated request.
 
 ## Usage
 
 ```
-loadtest -url <target> [flags]
+loadtest -config <path-to-yaml> [flags]
 ```
 
-| Flag         | Default | Description                                              |
-|--------------|---------|------------------------------------------------------------|
-| `-url`       | (required) | Target URL                                              |
-| `-method`    | `GET`   | HTTP method                                                |
-| `-body`      | ``      | Request body string                                        |
-| `-body-file` | ``      | Path to a file to use as the request body                  |
-| `-H`         | ``      | Request header `"Key: Value"` (repeatable)                 |
-| `-c`         | `10`    | Number of concurrent workers                                |
-| `-n`         | `0`     | Total number of requests (0 = unlimited, use `-duration`)  |
-| `-duration`  | `0`     | Run for a duration, e.g. `30s`, `1m` (0 = unlimited, use `-n`) |
-| `-rate`      | `0`     | Max requests/sec across all workers (0 = unlimited)         |
-| `-timeout`   | `10s`   | Per-request timeout                                          |
-| `-insecure`  | `false` | Skip TLS certificate verification                             |
-| `-metrics-addr` | `` | If set, expose Prometheus metrics at `http://<addr>/metrics`, e.g. `:9090` |
+| Flag              | Default | Description                                              |
+|-------------------|---------|-----------------------------------------------------------|
+| `-config`         | (required) | Path to the YAML simulation config                    |
+| `-metrics-addr`   | ``      | Override the config's `metrics_addr`                       |
 
-Either `-n` or `-duration` (or both) must be set, unless `-ramp` is used.
+## Config format
 
-## Ramp mode: find the breaking point
+```yaml
+duration: 0             # 0 or omit to run until Ctrl+C
+metrics_addr: ":9090"   # omit to disable the Prometheus /metrics endpoint
+timeout: 10s            # default per-request timeout, overridable per target
+insecure: false         # skip TLS certificate verification for all targets
 
-Instead of a fixed load, `-ramp` steps concurrency up over time until the
-target's error rate (or optionally p95 latency) crosses a threshold, then
-reports the breaking point.
+targets:
+  - name: homepage
+    url: https://example.com/
+    method: GET
+    rate: 20            # requests/sec
+    concurrency: 10      # worker pool size for this target (default 10)
 
-| Flag                | Default | Description                                                        |
-|----------------------|---------|----------------------------------------------------------------------|
-| `-ramp`              | `false` | Enable ramp mode instead of a fixed-load run                         |
-| `-ramp-start`        | `5`     | Starting concurrency                                                  |
-| `-ramp-step`         | `5`     | Concurrency increase per step                                         |
-| `-ramp-max`          | `500`   | Max concurrency to ramp up to (safety cap)                            |
-| `-ramp-interval`     | `10s`   | How long to hold each step before increasing                          |
-| `-break-error-rate`  | `0.1`   | Stop when a step's error rate exceeds this fraction (0-1). Non-2xx/3xx responses and transport errors both count as errors. |
-| `-break-latency`     | `0`     | Stop when a step's p95 latency exceeds this duration (0 = ignore)     |
+  - name: search
+    url: https://example.com/search?q=go
+    method: GET
+    rate: 50
+    headers:
+      Accept: "application/json"
 
+  - name: login
+    url: https://example.com/login
+    method: POST
+    rate: 2
+    timeout: 5s
+    headers:
+      Content-Type: "application/json"
+    body_file: payloads/login.json
+
+  - name: upload
+    url: https://example.com/upload
+    method: POST
+    rate: 1
+    body_file: payloads/upload.json
 ```
-loadtest -url https://example.com -ramp -ramp-start 10 -ramp-step 10 -ramp-interval 15s -break-error-rate 0.05
-```
 
-Only run this against systems you own or have explicit permission to test —
-it is designed to push a target until it fails.
+`targets` accepts any number of entries — there's no built-in limit. Each
+target runs its own rate limiter and worker pool, all in parallel, for the
+duration of the run. `name` is optional (defaults to `target-<index>`) but
+required to be unique if set; it's also the label used to break results
+down in the final report and in Prometheus/Grafana.
+
+Request bodies must come from a file via `body_file` — there's no inline
+`body` string field. A relative `body_file` path resolves against the
+config file's own directory, so payloads live alongside their config (see
+`configs/payloads/`).
+
+The one example config lives at `configs/simulation.example.yaml`; it's
+used both as the documented reference and as what `docker-compose.yml`
+runs for the monitoring demo below.
+
+Only run this against systems you own or have explicit permission to test.
 
 ## Build & run locally
 
 ```
 go build -o loadtest ./cmd/loadtest
-./loadtest -url https://example.com -c 20 -n 500
+./loadtest -config configs/simulation.example.yaml
 ```
 
 ## Docker
 
 ```
 docker build -t loadtest .
-docker run --rm loadtest -url https://example.com -c 50 -duration 30s -rate 200
+docker run --rm -v $(pwd)/configs:/configs:ro loadtest -config /configs/simulation.example.yaml
 ```
 
 ## Metrics
 
-Pass `-metrics-addr :9090` to expose a Prometheus `/metrics` endpoint while
-the test runs:
+Set `metrics_addr` in the config (or pass `-metrics-addr :9090` to override
+it) to expose a Prometheus `/metrics` endpoint while the simulation runs.
 
-```
-loadtest -url https://example.com -ramp -metrics-addr :9090
-```
-
-Exposed metrics:
+Exposed metrics, all labeled by `target`:
 
 | Metric                              | Type      | Description                                            |
 |--------------------------------------|-----------|----------------------------------------------------------|
-| `loadtest_requests_total`            | counter   | Labeled by `outcome` (`success`, `error_status`, `error_transport`) |
-| `loadtest_request_duration_seconds`  | histogram | Per-request latency                                     |
-| `loadtest_response_bytes_total`      | counter   | Total response bytes read                                |
-| `loadtest_concurrency`               | gauge     | Active worker count for the current run/step             |
-| `loadtest_ramp_level`                | gauge     | Current ramp step (0 outside `-ramp` mode)                |
+| `loadtest_requests_total`            | counter   | Labeled by `target` and `outcome` (`success`, `error_status`, `error_transport`) |
+| `loadtest_request_duration_seconds`  | histogram | Per-request latency, labeled by `target`                |
+| `loadtest_response_bytes_total`      | counter   | Total response bytes read, labeled by `target`           |
+| `loadtest_concurrency`               | gauge     | Active worker count per target                            |
 
 ## Monitoring stack (Grafana + Prometheus)
 
-`docker-compose.yml` wires up the load tester, Prometheus, and a
-provisioned Grafana dashboard so you can watch a ramp run live:
+`docker-compose.yml` wires up the simulator, Prometheus, and a provisioned
+Grafana dashboard so you can watch a mixed-traffic run live, broken down
+per target:
 
 ```
-TARGET_URL=https://your-service.example.com docker-compose up --build
+docker-compose up --build
 ```
 
 - Grafana: http://localhost:3000 (anonymous viewer access enabled; login `admin`/`admin` to edit)
 - Prometheus: http://localhost:9091
 - Raw metrics: http://localhost:9090/metrics
 
-If `TARGET_URL` is left unset, it defaults to a local `nginx` container
-bundled in the compose file, so `docker-compose up` works standalone as a
-demo of the dashboard. Other ramp parameters (`RAMP_START`, `RAMP_STEP`,
-`RAMP_MAX`, `RAMP_INTERVAL`, `BREAK_ERROR_RATE`) are also overridable via
-environment variables — see `docker-compose.yml`.
+By default the stack runs `configs/simulation.example.yaml` against a
+bundled local `nginx` container, so `docker-compose up` works standalone as
+a demo (expect some 404s from targets like `/search` or `/login` that a
+bare nginx doesn't serve — that's just exercising the error-outcome metric).
+Edit the target URLs inside `configs/simulation.example.yaml` to point the
+stack at your own service instead.
 
 The provisioned dashboard (`monitoring/grafana/dashboards/loadtest.json`)
-shows requests/sec by outcome, error rate, latency percentiles (p50/p90/p95/p99),
-concurrency/ramp level, and response throughput.
+shows, per target: requests/sec, error rate, p95 latency, active workers,
+and response throughput.

@@ -8,67 +8,61 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// metrics holds the Prometheus collectors updated by a load test run. It is
-// safe for concurrent use by worker goroutines.
+// metrics holds the Prometheus collectors updated by a simulation run,
+// labeled by target so a mixed-traffic run can be broken down per API in
+// Grafana. Safe for concurrent use by worker goroutines.
 type metrics struct {
 	requestsTotal   *prometheus.CounterVec
-	requestDuration prometheus.Histogram
-	bytesTotal      prometheus.Counter
-	concurrency     prometheus.Gauge
-	rampLevel       prometheus.Gauge
+	requestDuration *prometheus.HistogramVec
+	bytesTotal      *prometheus.CounterVec
+	concurrency     *prometheus.GaugeVec
 }
 
-// newMetrics creates and registers the collectors on a fresh registry so
-// that repeated calls (e.g. in tests) don't panic on duplicate registration.
 func newMetrics(reg *prometheus.Registry) *metrics {
 	m := &metrics{
 		requestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "loadtest",
 			Name:      "requests_total",
-			Help:      "Total number of requests, labeled by outcome.",
-		}, []string{"outcome"}),
-		requestDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Help:      "Total number of requests, labeled by target and outcome.",
+		}, []string{"target", "outcome"}),
+		requestDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "loadtest",
 			Name:      "request_duration_seconds",
-			Help:      "Request latency in seconds.",
+			Help:      "Request latency in seconds, labeled by target.",
 			Buckets:   prometheus.DefBuckets,
-		}),
-		bytesTotal: prometheus.NewCounter(prometheus.CounterOpts{
+		}, []string{"target"}),
+		bytesTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "loadtest",
 			Name:      "response_bytes_total",
-			Help:      "Total bytes read from responses.",
-		}),
-		concurrency: prometheus.NewGauge(prometheus.GaugeOpts{
+			Help:      "Total bytes read from responses, labeled by target.",
+		}, []string{"target"}),
+		concurrency: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "loadtest",
 			Name:      "concurrency",
-			Help:      "Number of concurrent workers currently running.",
-		}),
-		rampLevel: prometheus.NewGauge(prometheus.GaugeOpts{
-			Namespace: "loadtest",
-			Name:      "ramp_level",
-			Help:      "Current concurrency step in ramp mode (0 outside ramp mode).",
-		}),
+			Help:      "Number of concurrent workers currently running per target.",
+		}, []string{"target"}),
 	}
-	reg.MustRegister(m.requestsTotal, m.requestDuration, m.bytesTotal, m.concurrency, m.rampLevel)
+	reg.MustRegister(m.requestsTotal, m.requestDuration, m.bytesTotal, m.concurrency)
 	return m
 }
 
-// record updates the collectors for a single completed request. outcome is
-// "success", "error_status" (non-2xx/3xx), or "error_transport".
-func (m *metrics) record(r result) {
+// record updates the collectors for a single completed request against the
+// named target. outcome is "success", "error_status" (non-2xx/3xx), or
+// "error_transport".
+func (m *metrics) record(targetName string, r result) {
 	if m == nil {
 		return
 	}
-	m.requestDuration.Observe(r.latency.Seconds())
-	m.bytesTotal.Add(float64(r.bytesLen))
+	m.requestDuration.WithLabelValues(targetName).Observe(r.latency.Seconds())
+	m.bytesTotal.WithLabelValues(targetName).Add(float64(r.bytesLen))
 
 	switch {
 	case r.err != nil:
-		m.requestsTotal.WithLabelValues("error_transport").Inc()
+		m.requestsTotal.WithLabelValues(targetName, "error_transport").Inc()
 	case r.status >= 400:
-		m.requestsTotal.WithLabelValues("error_status").Inc()
+		m.requestsTotal.WithLabelValues(targetName, "error_status").Inc()
 	default:
-		m.requestsTotal.WithLabelValues("success").Inc()
+		m.requestsTotal.WithLabelValues(targetName, "success").Inc()
 	}
 }
 

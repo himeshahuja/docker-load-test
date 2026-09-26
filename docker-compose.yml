@@ -1,7 +1,7 @@
 services:
   # Demo target: a plain nginx serving static content, so `docker-compose up`
-  # works out of the box. Point -url / TARGET_URL at your own service instead
-  # of load testing infrastructure you don't own.
+  # works out of the box. Edit ./configs/simulation.example.yaml to hit
+  # real services instead of load testing infrastructure you don't own.
   target:
     image: nginx:alpine
     networks: [loadtest]
@@ -9,14 +9,9 @@ services:
   loadtest:
     build: .
     command:
-      - -url=${TARGET_URL:-http://target:80/}
-      - -ramp
-      - -ramp-start=${RAMP_START:-5}
-      - -ramp-step=${RAMP_STEP:-5}
-      - -ramp-max=${RAMP_MAX:-200}
-      - -ramp-interval=${RAMP_INTERVAL:-10s}
-      - -break-error-rate=${BREAK_ERROR_RATE:-0.1}
-      - -metrics-addr=:9090
+      - -config=/configs/simulation.example.yaml
+    volumes:
+      - ./configs:/configs:ro
     ports:
       - "9090:9090"
     networks: [loadtest]
