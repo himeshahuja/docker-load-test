@@ -8,36 +8,119 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 )
 
-// errTUIQuit signals the user backed out of the TUI (quit / Ctrl+C) rather
-// than an actual failure, so main can exit cleanly without an "error:" line.
+// errTUIQuit signals the user backed out of the TUI (quit / Ctrl+C / Esc)
+// rather than an actual failure, so main can exit cleanly without an
+// "error:" line.
 var errTUIQuit = errors.New("tui: quit")
 
+// accent is loadtest's brand color for the TUI: a warm rust/orange, in the
+// same family as the Claude Code CLI's own accent.
+const accent = lipgloss.Color("#D97757")
+
 var (
-	tuiTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	tuiHintStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Italic(true)
+	tuiBannerStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#FFFDF5")).
+			Background(accent).
+			Padding(0, 2)
+	tuiHintStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Italic(true)
+	tuiStepStyle = lipgloss.NewStyle().Bold(true).Foreground(accent)
+	tuiFootStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	tuiOkStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#02BA84")).Bold(true)
 )
+
+// tuiKeyMap is huh's default keymap with Esc added as a second way to quit
+// (alongside Ctrl+C), so users have an obvious, conventional "back out" key.
+func tuiKeyMap() *huh.KeyMap {
+	km := huh.NewDefaultKeyMap()
+	km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "quit"))
+	return km
+}
+
+// tuiTheme is a huh theme styled after loadtest's rust/orange accent color,
+// echoing the look of Anthropic's own Claude Code CLI: a bold accent title,
+// a rounded card around the focused field, and a clear selected/selector
+// color so it's always obvious what's focused and what's chosen.
+func tuiTheme() *huh.Theme {
+	t := huh.ThemeBase()
+
+	normalFg := lipgloss.AdaptiveColor{Light: "235", Dark: "252"}
+	dim := lipgloss.AdaptiveColor{Light: "250", Dark: "243"}
+	green := lipgloss.AdaptiveColor{Light: "#02BA84", Dark: "#02BF87"}
+	red := lipgloss.AdaptiveColor{Light: "#FF4672", Dark: "#ED567A"}
+	cream := lipgloss.Color("#FFFDF5")
+
+	t.Focused.Base = t.Focused.Base.
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(accent).
+		Padding(0, 1)
+	t.Focused.Card = t.Focused.Base
+	t.Focused.Title = t.Focused.Title.Foreground(accent).Bold(true)
+	t.Focused.NoteTitle = t.Focused.NoteTitle.Foreground(accent).Bold(true).MarginBottom(1)
+	t.Focused.Description = t.Focused.Description.Foreground(dim)
+	t.Focused.ErrorIndicator = t.Focused.ErrorIndicator.Foreground(red)
+	t.Focused.ErrorMessage = t.Focused.ErrorMessage.Foreground(red)
+	t.Focused.SelectSelector = t.Focused.SelectSelector.Foreground(accent).SetString("❯ ")
+	t.Focused.NextIndicator = t.Focused.NextIndicator.Foreground(accent)
+	t.Focused.PrevIndicator = t.Focused.PrevIndicator.Foreground(accent)
+	t.Focused.Option = t.Focused.Option.Foreground(normalFg)
+	t.Focused.MultiSelectSelector = t.Focused.MultiSelectSelector.Foreground(accent)
+	t.Focused.SelectedOption = t.Focused.SelectedOption.Foreground(green).Bold(true)
+	t.Focused.SelectedPrefix = lipgloss.NewStyle().Foreground(green).SetString("✓ ")
+	t.Focused.UnselectedPrefix = lipgloss.NewStyle().Foreground(dim).SetString("• ")
+	t.Focused.UnselectedOption = t.Focused.UnselectedOption.Foreground(normalFg)
+	t.Focused.FocusedButton = t.Focused.FocusedButton.Foreground(cream).Background(accent).Bold(true)
+	t.Focused.Next = t.Focused.FocusedButton
+	t.Focused.BlurredButton = t.Focused.BlurredButton.Foreground(normalFg).Background(lipgloss.AdaptiveColor{Light: "252", Dark: "237"})
+
+	t.Focused.TextInput.Cursor = t.Focused.TextInput.Cursor.Foreground(accent)
+	t.Focused.TextInput.Placeholder = t.Focused.TextInput.Placeholder.Foreground(dim)
+	t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(accent)
+
+	t.Blurred = t.Focused
+	t.Blurred.Base = t.Focused.Base.BorderStyle(lipgloss.HiddenBorder())
+	t.Blurred.Card = t.Blurred.Base
+	t.Blurred.NextIndicator = lipgloss.NewStyle()
+	t.Blurred.PrevIndicator = lipgloss.NewStyle()
+
+	t.Group.Title = t.Focused.Title
+	t.Group.Description = t.Focused.Description
+	t.Help.ShortKey = t.Help.ShortKey.Foreground(dim)
+	t.Help.ShortDesc = t.Help.ShortDesc.Foreground(dim)
+	return t
+}
+
+// tuiBanner prints loadtest's TUI splash: a filled accent-color banner plus
+// a one-line reminder of the keys that work everywhere in the wizard.
+func tuiBanner() {
+	fmt.Println(tuiBannerStyle.Render("loadtest — traffic simulation wizard"))
+	fmt.Println(tuiFootStyle.Render("↑/↓ or j/k move · tab/shift+tab switch fields · enter confirm · esc or ctrl+c quit"))
+	fmt.Println()
+}
 
 // runTUI drives an interactive wizard that produces a *simConfig, either by
 // loading an existing YAML file or by building a simple targets-only config
 // from scratch. It returns errTUIQuit if the user backs out.
 func runTUI() (*simConfig, error) {
-	fmt.Println(tuiTitleStyle.Render("loadtest"))
-	fmt.Println(tuiHintStyle.Render("Build a traffic simulation, or load one from YAML."))
-	fmt.Println()
+	tuiBanner()
 
 	var choice string
 	err := huh.NewSelect[string]().
 		Title("How do you want to start?").
+		Description("Pick a path below, then press enter.").
 		Options(
 			huh.NewOption("Load an existing YAML config", "load"),
 			huh.NewOption("Build a new config interactively", "build"),
 			huh.NewOption("Quit", "quit"),
 		).
 		Value(&choice).
+		WithTheme(tuiTheme()).
+		WithKeyMap(tuiKeyMap()).
 		Run()
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
@@ -69,6 +152,7 @@ func tuiLoadFromYAML() (*simConfig, error) {
 	var path string
 	err := huh.NewInput().
 		Title("Path to YAML config").
+		Description("Relative or absolute path. Validated as you type.").
 		Placeholder("configs/simulation.example.yaml").
 		Validate(func(s string) error {
 			if strings.TrimSpace(s) == "" {
@@ -80,6 +164,8 @@ func tuiLoadFromYAML() (*simConfig, error) {
 			return nil
 		}).
 		Value(&path).
+		WithTheme(tuiTheme()).
+		WithKeyMap(tuiKeyMap()).
 		Run()
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
@@ -89,8 +175,8 @@ func tuiLoadFromYAML() (*simConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	fmt.Printf("\nLoaded %s: %d target(s), %d flow(s)%s\n\n",
-		path, len(cfg.Targets), len(cfg.Flows), monteCarloSuffix(cfg))
+	fmt.Printf("\n%s Loaded %s: %d target(s), %d flow(s)%s\n\n",
+		tuiOkStyle.Render("✓"), path, len(cfg.Targets), len(cfg.Flows), monteCarloSuffix(cfg))
 	return cfg, nil
 }
 
@@ -118,6 +204,7 @@ type builtTarget struct {
 // those require hand-editing YAML (see README.md / the loadtest-config
 // skill) — but the config this produces can be saved and extended by hand.
 func tuiBuildConfig() (*simConfig, error) {
+	fmt.Println(tuiStepStyle.Render("Step 1 · Run settings"))
 	var duration, metricsAddr string
 
 	err := huh.NewForm(
@@ -134,11 +221,17 @@ func tuiBuildConfig() (*simConfig, error) {
 				Placeholder(":9090").
 				Value(&metricsAddr),
 		),
-	).Run()
+	).
+		WithTheme(tuiTheme()).
+		WithKeyMap(tuiKeyMap()).
+		Run()
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
 	}
 
+	fmt.Println()
+	fmt.Println(tuiStepStyle.Render("Step 2 · Targets"))
+	fmt.Println(tuiHintStyle.Render("Add one or more endpoints to hit. You'll be asked after each one if you want another."))
 	var targets []builtTarget
 	for {
 		t, err := tuiAddTarget(len(targets))
@@ -150,7 +243,11 @@ func tuiBuildConfig() (*simConfig, error) {
 		var again bool
 		err = huh.NewConfirm().
 			Title(fmt.Sprintf("Added %q. Add another target?", t.name)).
+			Affirmative("Yes").
+			Negative("No, continue").
 			Value(&again).
+			WithTheme(tuiTheme()).
+			WithKeyMap(tuiKeyMap()).
 			Run()
 		if err := translateHuhErr(err); err != nil {
 			return nil, err
@@ -178,10 +275,16 @@ func tuiBuildConfig() (*simConfig, error) {
 		return nil, fmt.Errorf("building config: %w", err)
 	}
 
+	fmt.Println()
+	fmt.Println(tuiStepStyle.Render("Step 3 · Save (optional)"))
 	var save bool
 	err = huh.NewConfirm().
 		Title("Save this config to a YAML file for later / further editing?").
+		Affirmative("Yes").
+		Negative("No, just run it").
 		Value(&save).
+		WithTheme(tuiTheme()).
+		WithKeyMap(tuiKeyMap()).
 		Run()
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
@@ -190,6 +293,7 @@ func tuiBuildConfig() (*simConfig, error) {
 		var savePath string
 		err = huh.NewInput().
 			Title("Save as").
+			Description("Where to write the YAML file.").
 			Placeholder("configs/my-simulation.yaml").
 			Validate(func(s string) error {
 				if strings.TrimSpace(s) == "" {
@@ -198,6 +302,8 @@ func tuiBuildConfig() (*simConfig, error) {
 				return nil
 			}).
 			Value(&savePath).
+			WithTheme(tuiTheme()).
+			WithKeyMap(tuiKeyMap()).
 			Run()
 		if err := translateHuhErr(err); err != nil {
 			return nil, err
@@ -205,7 +311,7 @@ func tuiBuildConfig() (*simConfig, error) {
 		if err := os.WriteFile(savePath, []byte(yamlText), 0o644); err != nil {
 			return nil, fmt.Errorf("saving config: %w", err)
 		}
-		fmt.Printf("\nSaved to %s — edit it by hand to add flows, weighted URLs,\nassertions, or Monte Carlo mode.\n\n", savePath)
+		fmt.Printf("\n%s Saved to %s — edit it by hand to add flows, weighted URLs,\n  assertions, or Monte Carlo mode.\n\n", tuiOkStyle.Render("✓"), savePath)
 	}
 
 	return cfg, nil
@@ -261,7 +367,10 @@ func tuiAddTarget(index int) (builtTarget, error) {
 				Validate(validateOptionalFraction).
 				Value(&t.jitter),
 		),
-	).Run()
+	).
+		WithTheme(tuiTheme()).
+		WithKeyMap(tuiKeyMap()).
+		Run()
 	if err := translateHuhErr(err); err != nil {
 		return builtTarget{}, err
 	}
