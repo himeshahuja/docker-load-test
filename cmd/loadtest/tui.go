@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
@@ -33,6 +35,25 @@ var (
 	tuiFootStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 	tuiOkStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#02BA84")).Bold(true)
 )
+
+// tuiProgramOpts forces huh's underlying bubbletea program into the
+// terminal's alt-screen buffer, so the wizard takes over the full screen
+// (and cleanly restores the prior screen contents on exit) instead of
+// scrolling inline.
+func tuiProgramOpts() []tea.ProgramOption {
+	return []tea.ProgramOption{tea.WithAltScreen()}
+}
+
+// runField runs a single standalone huh field (Select/Input/Confirm, etc.)
+// full-screen. huh.Field.Run() wraps the field in a bare form internally
+// with no way to pass program options, so we do that wrapping ourselves to
+// get access to WithProgramOptions.
+func runField(f huh.Field) error {
+	return huh.NewForm(huh.NewGroup(f)).
+		WithShowHelp(false).
+		WithProgramOptions(tuiProgramOpts()...).
+		Run()
+}
 
 // tuiKeyMap is huh's default keymap with Esc added as a second way to quit
 // (alongside Ctrl+C), so users have an obvious, conventional "back out" key.
@@ -110,7 +131,7 @@ func runTUI() (*simConfig, error) {
 	tuiBanner()
 
 	var choice string
-	err := huh.NewSelect[string]().
+	err := runField(huh.NewSelect[string]().
 		Title("How do you want to start?").
 		Description("Pick a path below, then press enter.").
 		Options(
@@ -120,8 +141,7 @@ func runTUI() (*simConfig, error) {
 		).
 		Value(&choice).
 		WithTheme(tuiTheme()).
-		WithKeyMap(tuiKeyMap()).
-		Run()
+		WithKeyMap(tuiKeyMap()))
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
 	}
@@ -150,7 +170,7 @@ func translateHuhErr(err error) error {
 
 func tuiLoadFromYAML() (*simConfig, error) {
 	var path string
-	err := huh.NewInput().
+	err := runField(huh.NewInput().
 		Title("Path to YAML config").
 		Description("Relative or absolute path. Validated as you type.").
 		Placeholder("configs/simulation.example.yaml").
@@ -165,8 +185,7 @@ func tuiLoadFromYAML() (*simConfig, error) {
 		}).
 		Value(&path).
 		WithTheme(tuiTheme()).
-		WithKeyMap(tuiKeyMap()).
-		Run()
+		WithKeyMap(tuiKeyMap()))
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
 	}
@@ -224,6 +243,7 @@ func tuiBuildConfig() (*simConfig, error) {
 	).
 		WithTheme(tuiTheme()).
 		WithKeyMap(tuiKeyMap()).
+		WithProgramOptions(tuiProgramOpts()...).
 		Run()
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
@@ -241,14 +261,13 @@ func tuiBuildConfig() (*simConfig, error) {
 		targets = append(targets, t)
 
 		var again bool
-		err = huh.NewConfirm().
+		err = runField(huh.NewConfirm().
 			Title(fmt.Sprintf("Added %q. Add another target?", t.name)).
 			Affirmative("Yes").
 			Negative("No, continue").
 			Value(&again).
 			WithTheme(tuiTheme()).
-			WithKeyMap(tuiKeyMap()).
-			Run()
+			WithKeyMap(tuiKeyMap()))
 		if err := translateHuhErr(err); err != nil {
 			return nil, err
 		}
@@ -278,20 +297,19 @@ func tuiBuildConfig() (*simConfig, error) {
 	fmt.Println()
 	fmt.Println(tuiStepStyle.Render("Step 3 · Save (optional)"))
 	var save bool
-	err = huh.NewConfirm().
+	err = runField(huh.NewConfirm().
 		Title("Save this config to a YAML file for later / further editing?").
 		Affirmative("Yes").
 		Negative("No, just run it").
 		Value(&save).
 		WithTheme(tuiTheme()).
-		WithKeyMap(tuiKeyMap()).
-		Run()
+		WithKeyMap(tuiKeyMap()))
 	if err := translateHuhErr(err); err != nil {
 		return nil, err
 	}
 	if save {
 		var savePath string
-		err = huh.NewInput().
+		err = runField(huh.NewInput().
 			Title("Save as").
 			Description("Where to write the YAML file.").
 			Placeholder("configs/my-simulation.yaml").
@@ -303,8 +321,7 @@ func tuiBuildConfig() (*simConfig, error) {
 			}).
 			Value(&savePath).
 			WithTheme(tuiTheme()).
-			WithKeyMap(tuiKeyMap()).
-			Run()
+			WithKeyMap(tuiKeyMap()))
 		if err := translateHuhErr(err); err != nil {
 			return nil, err
 		}
@@ -370,6 +387,7 @@ func tuiAddTarget(index int) (builtTarget, error) {
 	).
 		WithTheme(tuiTheme()).
 		WithKeyMap(tuiKeyMap()).
+		WithProgramOptions(tuiProgramOpts()...).
 		Run()
 	if err := translateHuhErr(err); err != nil {
 		return builtTarget{}, err
