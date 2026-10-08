@@ -9,13 +9,15 @@ import (
 )
 
 // metrics holds the Prometheus collectors updated by a simulation run,
-// labeled by target so a mixed-traffic run can be broken down per API in
-// Grafana. Safe for concurrent use by worker goroutines.
+// labeled by target so a mixed-traffic run can be broken down per API (or
+// per flow step, as "<flow>.<step>") in Grafana. Safe for concurrent use by
+// worker goroutines.
 type metrics struct {
 	requestsTotal   *prometheus.CounterVec
 	requestDuration *prometheus.HistogramVec
 	bytesTotal      *prometheus.CounterVec
 	concurrency     *prometheus.GaugeVec
+	flowActiveUsers *prometheus.GaugeVec
 }
 
 func newMetrics(reg *prometheus.Registry) *metrics {
@@ -41,14 +43,20 @@ func newMetrics(reg *prometheus.Registry) *metrics {
 			Name:      "concurrency",
 			Help:      "Number of concurrent workers currently running per target.",
 		}, []string{"target"}),
+		flowActiveUsers: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "loadtest",
+			Name:      "flow_active_users",
+			Help:      "Number of virtual users currently mid-flow, per flow.",
+		}, []string{"flow"}),
 	}
-	reg.MustRegister(m.requestsTotal, m.requestDuration, m.bytesTotal, m.concurrency)
+	reg.MustRegister(m.requestsTotal, m.requestDuration, m.bytesTotal, m.concurrency, m.flowActiveUsers)
 	return m
 }
 
 // record updates the collectors for a single completed request against the
-// named target. outcome is "success", "error_status" (non-2xx/3xx), or
-// "error_transport".
+// named target (or "<flow>.<step>"). outcome is "success",
+// "error_status" (non-2xx/3xx), "error_transport", or "assertion_failed"
+// (an expect_status mismatch on an otherwise-successful response).
 func (m *metrics) record(targetName string, r result) {
 	if m == nil {
 		return
@@ -59,6 +67,8 @@ func (m *metrics) record(targetName string, r result) {
 	switch {
 	case r.err != nil:
 		m.requestsTotal.WithLabelValues(targetName, "error_transport").Inc()
+	case r.assertFailed:
+		m.requestsTotal.WithLabelValues(targetName, "assertion_failed").Inc()
 	case r.status >= 400:
 		m.requestsTotal.WithLabelValues(targetName, "error_status").Inc()
 	default:

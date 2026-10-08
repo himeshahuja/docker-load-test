@@ -1,0 +1,87 @@
+# loadtest
+
+A YAML-configurable HTTP traffic simulator (Go), packaged as a Docker image,
+with a Prometheus + Grafana monitoring stack via docker-compose.
+
+## What it does
+
+Drives any number of independent `targets` (each hit at its own request
+rate) plus multi-step `flows` (login → browse → checkout style user
+journeys run by virtual users), all concurrently, to model a realistic mix
+of real traffic rather than one repeated request. A top-level
+`monte_carlo` config section switches to a different mode entirely:
+repeated-trial breaking-point estimation, re-running the same
+targets/flows at increasing rate/concurrency multipliers to bracket where
+the target starts breaking. Everything is YAML-configured — see
+`README.md` for the full schema, `configs/simulation.example.yaml` for a
+worked targets/flows example, and `configs/monte-carlo.example.yaml` for
+the breaking-point mode.
+
+## Architecture (`cmd/loadtest/`)
+
+Single Go binary, one file per concern — `main.go` is only the entry point
+(flag parsing + orchestration), everything else does the work:
+
+| File | Responsibility |
+|---|---|
+| `main.go` | Entry point: flag parsing, wiring config (YAML or TUI) → metrics → simulation-or-monte-carlo → report |
+| `config.go` | YAML parsing/validation (`rawConfig` → `simConfig`/`target`/`flow`/`monteCarloConfig`) |
+| `tui.go` | Interactive config wizard (`charmbracelet/huh`): load YAML by path, or build a simple targets-only config and optionally save it — only reached when `-config` is omitted |
+| `request.go` | `requestSpec` (method/weighted URLs/headers/body/expect_status), `doRequest`, `newClient` |
+| `pacer.go` | Rate limiting with optional jitter — see note below |
+| `simulation.go` | Runtime: `runSimulation`, `runTarget` (worker pool), `runFlow`/`runVirtualUser` (session-based) |
+| `montecarlo.go` | Repeated-trial breaking-point estimation: `runMonteCarlo` re-runs `runSimulation` per level via `scaleConfig`, aggregates via `aggregateStats`, brackets the result via `breakingPointEstimate` |
+| `stats.go` | Per-target/per-flow-step result aggregation and the end-of-run report |
+| `metrics.go` | Prometheus collectors, labeled by target (flow steps use `"<flow>.<step>"`) |
+| `report.go` | Console output formatting (start-of-run plan, end-of-run report) |
+
+Every non-trivial file above has a matching `_test.go` (`config_test.go`,
+`request_test.go`, `pacer_test.go`, `stats_test.go`, `metrics_test.go`,
+`montecarlo_test.go`) — extend the matching test file when you change a
+file's behavior, don't just add ad hoc manual verification.
+
+**Important gotcha:** `pacer` gates a *shared* budget across a target's
+whole worker pool — it dispatches ticks onto one channel that all workers
+read from, so `concurrency` workers collectively hit `rate`, not
+`rate * concurrency` each. Don't give each worker its own independent timer;
+that was a real bug once (each worker paced itself independently, so a
+`concurrency: 10, rate: 10` target actually fired at ~100 req/s). Any change
+to pacing must keep the single-dispatcher-channel design.
+
+## Build / run / test
+
+```
+go build -o loadtest ./cmd/loadtest
+go vet ./...
+gofmt -l .            # must be empty
+go test ./... -race
+./loadtest -config configs/simulation.example.yaml
+```
+
+## Docker / monitoring stack
+
+```
+docker compose up --build
+```
+Runs the loadtest binary against a bundled local `nginx` (`configs/simulation.example.yaml`),
+plus Prometheus and Grafana (provisioned dashboard) so you can watch a run live.
+See `monitoring/` for Prometheus/Grafana/Alertmanager config and
+`docker-compose.yml` for wiring.
+
+## Conventions
+
+- Minimal dependencies: stdlib + `github.com/prometheus/client_golang` +
+  `gopkg.in/yaml.v3` + `github.com/charmbracelet/huh` (interactive TUI only,
+  `tui.go`). Don't reach for a new dependency without a strong reason.
+- No inline request bodies in config — `body_file` only, resolved relative
+  to the config file's own directory (see `resolveSpec` in `config.go`).
+- Keep `gofmt`-clean and `go vet`-clean; there's a GitHub Actions CI
+  workflow (`.github/workflows/ci.yml`) enforcing both plus `go test -race`.
+
+## Maintenance
+
+**Update this file and `.claude/skills/loadtest-config/SKILL.md` whenever a
+large change lands** (new config fields, new files under `cmd/loadtest/`,
+new monitoring components, schema changes) — both should stay accurate
+descriptions of the current codebase, not a snapshot of when they were
+written.

@@ -1,0 +1,26 @@
+# Monte Carlo breaking-point estimation. Run with:
+#   loadtest -config configs/monte-carlo.example.yaml
+#
+# Instead of one steady run, this repeats the whole targets/flows
+# simulation below at each rate multiplier in `levels` (both rate AND
+# concurrency are scaled together — see montecarlo.go), `trials` times per
+# level, and reports what fraction of trials breach the break thresholds at
+# each level. The highest level that passed every trial and the lowest
+# level that broke every trial bracket the estimated breaking point.
+#
+# When `monte_carlo` is present, it replaces the normal single-run
+# simulation entirely — `duration` is ignored in favor of
+# `monte_carlo.trial_duration`.
+
+monte_carlo:
+  trials: 10                # runs per level; more trials = tighter estimate, slower overall
+  trial_duration: 10s         # how long each individual trial runs
+  levels: [1, 2, 4, 8, 16]      # rate/concurrency multipliers applied to every target/flow below
+  break_error_rate: 0.1          # a trial "breaks" if its combined error rate exceeds this
+  break_p95_latency: 500ms        # ...or if its combined p95 latency exceeds this (optional)
+
+targets:
+  - name: homepage
+    url: http://target/
+    rate: 10           # at level=16, this becomes rate=160, concurrency=160
+    concurrency: 10

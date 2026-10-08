@@ -1,46 +1,73 @@
 # Simulation config. Run with:
 #   loadtest -config configs/simulation.example.yaml
 #
-# Each entry under `targets` is hit concurrently and independently at its
-# own rate, so together they simulate a realistic mix of real user traffic
-# (a hot homepage GET, a lighter search, a rare login POST, ...). There is
-# no limit on how many targets you can list. This is also the config
-# docker-compose.yml runs for the bundled Grafana/Prometheus demo.
+# Two kinds of traffic, freely mixable:
+#   - targets: independent endpoints, each hit by its own worker pool at
+#     its own rate (a hot homepage GET, a lighter search, ...).
+#   - flows:   ordered multi-step user journeys (login -> browse ->
+#     checkout) run by virtual users started at a given rate.
+# There's no limit on how many of either you can list. This is also the
+# config docker-compose.yml runs for the bundled Grafana/Prometheus demo.
 #
 # Request bodies must come from a file (`body_file`), not an inline
 # string — relative paths resolve against this config file's directory,
 # so payloads live in ./payloads next to it.
+#
+# See .claude/skills/loadtest-config/SKILL.md for the full field reference.
 
 duration: 0             # 0 or omit to run until Ctrl+C
 metrics_addr: ":9090"   # omit to disable the Prometheus /metrics endpoint
-timeout: 10s            # default per-request timeout, overridable per target
-insecure: false         # skip TLS certificate verification for all targets
+timeout: 10s            # default per-request timeout, overridable per target/flow
+insecure: false         # skip TLS certificate verification for everything
+
+traffic_shaping:
+  jitter: 0.15           # default +/-15% timing jitter so traffic isn't perfectly periodic
 
 targets:
   - name: homepage
     url: http://target/
     method: GET
-    rate: 20            # requests/sec
-    concurrency: 10      # worker pool size for this target (default 10)
+    rate: 20             # requests/sec
+    concurrency: 10       # worker pool size for this target (default 10)
+    expect_status: [200]   # assertion: a non-200 here counts as a failure
 
   - name: search
-    url: http://target/search?q=go
+    urls:                 # weighted URL rotation: picked at random per request
+      - {url: "http://target/search?q=go", weight: 3}
+      - {url: "http://target/search?q=rust", weight: 1}
     method: GET
     rate: 50
     headers:
       Accept: "application/json"
 
-  - name: login
-    url: http://target/login
-    method: POST
-    rate: 2
-    timeout: 5s
-    headers:
-      Content-Type: "application/json"
-    body_file: payloads/login.json
-
   - name: upload
     url: http://target/upload
     method: POST
     rate: 1
+    jitter: 0             # override the global default: perfectly periodic for this one
     body_file: payloads/upload.json
+
+flows:
+  - name: checkout-journey
+    rate: 3               # new virtual users started per second
+    concurrency: 20         # max concurrently in-flight users
+    jitter: 0.3             # per-flow override of the global traffic_shaping.jitter
+    steps:
+      - name: login
+        method: POST
+        url: http://target/login
+        body_file: payloads/login.json
+        expect_status: [200]
+        think_time: 100ms-400ms   # random pause before this request
+
+      - name: browse
+        urls:
+          - {url: "http://target/search?q=go", weight: 3}
+          - {url: "http://target/search?q=rust", weight: 1}
+        think_time: 200ms-800ms
+
+      - name: checkout
+        method: POST
+        url: http://target/checkout
+        body_file: payloads/checkout.json
+        think_time: 300ms-1s

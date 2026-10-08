@@ -1,0 +1,4 @@
+{
+  "cart": [{"sku": "demo-item", "qty": 1}],
+  "payment_method": "demo"
+}
