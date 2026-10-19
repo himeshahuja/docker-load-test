@@ -50,6 +50,68 @@ func (s *stats) record(r result) {
 	s.success++
 }
 
+// statsSnapshot is a JSON-serializable copy of a stats's fields, used to
+// ship one worker node's results back to a distributed-mode coordinator.
+type statsSnapshot struct {
+	Latencies   []time.Duration
+	StatusCodes map[int]int
+	Errors      map[string]int
+	BytesTotal  int64
+	Success     int64
+	Failed      int64
+}
+
+func (s *stats) snapshot() statsSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	latencies := make([]time.Duration, len(s.latencies))
+	copy(latencies, s.latencies)
+	statusCodes := make(map[int]int, len(s.statusCodes))
+	for k, v := range s.statusCodes {
+		statusCodes[k] = v
+	}
+	errs := make(map[string]int, len(s.errors))
+	for k, v := range s.errors {
+		errs[k] = v
+	}
+	return statsSnapshot{
+		Latencies:   latencies,
+		StatusCodes: statusCodes,
+		Errors:      errs,
+		BytesTotal:  s.bytesTotal,
+		Success:     s.success,
+		Failed:      s.failed,
+	}
+}
+
+// mergeInto folds a worker node's statsSnapshot results into dst, keyed the
+// same way runSimulation keys its own results (target name, or
+// "<flow>.<step>"), creating a fresh *stats per key on first use. Since
+// splitConfig only scales rate/concurrency (never names), every node
+// produces identical keys for the same simulation, so this is a correct
+// sum/concatenate aggregation across nodes, not double-counting.
+func mergeInto(dst map[string]*stats, nodeResults map[string]statsSnapshot) {
+	for key, snap := range nodeResults {
+		st, ok := dst[key]
+		if !ok {
+			st = newStats()
+			dst[key] = st
+		}
+		st.mu.Lock()
+		st.latencies = append(st.latencies, snap.Latencies...)
+		st.bytesTotal += snap.BytesTotal
+		st.success += snap.Success
+		st.failed += snap.Failed
+		for code, n := range snap.StatusCodes {
+			st.statusCodes[code] += n
+		}
+		for msg, n := range snap.Errors {
+			st.errors[msg] += n
+		}
+		st.mu.Unlock()
+	}
+}
+
 func percentile(sorted []time.Duration, p float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0

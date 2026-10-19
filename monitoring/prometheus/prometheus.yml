@@ -13,4 +13,8 @@ alerting:
 scrape_configs:
   - job_name: loadtest
     static_configs:
+      # In distributed mode (-nodes), each worker node binds its own
+      # metrics_addr locally — add one entry per node's host:port here to
+      # scrape all of them (there's no service discovery, just a static
+      # list, same as this single-target default).
       - targets: ["loadtest:9090"]

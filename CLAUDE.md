@@ -15,7 +15,11 @@ targets/flows at increasing rate/concurrency multipliers to bracket where
 the target starts breaking. Everything is YAML-configured — see
 `README.md` for the full schema, `configs/simulation.example.yaml` for a
 worked targets/flows example, and `configs/monte-carlo.example.yaml` for
-the breaking-point mode.
+the breaking-point mode. A separate `-nodes=nodes.yaml` flag switches to
+distributed mode: a coordinator SSHes a slice of the same config out to
+each listed worker node and merges their results into one report — see
+`README.md`'s "Distributed mode" section. Not combinable with
+`monte_carlo` yet.
 
 ## Architecture (`cmd/loadtest/`)
 
@@ -34,19 +38,33 @@ Single Go binary, one file per concern — `main.go` is only the entry point
 | `stats.go` | Per-target/per-flow-step result aggregation and the end-of-run report |
 | `metrics.go` | Prometheus collectors, labeled by target (flow steps use `"<flow>.<step>"`) |
 | `report.go` | Console output formatting (start-of-run plan, end-of-run report) |
+| `nodes.go` | Distributed mode: `nodeConfig`, `loadNodes` parses a standalone `nodes.yaml` (SSH host/user/key-or-agent/remote path) |
+| `wire.go` | JSON-serializable mirror of a *resolved* `simConfig` (`wireConfig`/`toWire`/`fromWire`) for shipping a config to a worker over SSH stdin — needed because `resolveSpec` already inlined `body_file` bytes, so there's no YAML path left to resolve remotely |
+| `distributed.go` | Coordinator/worker orchestration over SSH (`golang.org/x/crypto/ssh`): `splitConfig` (reuses `scaleConfig`), `dialSSH`/`ensureBinary`/`runWorker`, `runCoordinator` |
 
 Every non-trivial file above has a matching `_test.go` (`config_test.go`,
 `request_test.go`, `pacer_test.go`, `stats_test.go`, `metrics_test.go`,
-`montecarlo_test.go`) — extend the matching test file when you change a
-file's behavior, don't just add ad hoc manual verification.
+`montecarlo_test.go`, `nodes_test.go`, `wire_test.go`, `distributed_test.go`)
+— extend the matching test file when you change a file's behavior, don't
+just add ad hoc manual verification.
 
-**Important gotcha:** `pacer` gates a *shared* budget across a target's
-whole worker pool — it dispatches ticks onto one channel that all workers
-read from, so `concurrency` workers collectively hit `rate`, not
-`rate * concurrency` each. Don't give each worker its own independent timer;
-that was a real bug once (each worker paced itself independently, so a
-`concurrency: 10, rate: 10` target actually fired at ~100 req/s). Any change
-to pacing must keep the single-dispatcher-channel design.
+**Important gotchas:**
+- `pacer` gates a *shared* budget across a target's whole worker pool — it
+  dispatches ticks onto one channel that all workers read from, so
+  `concurrency` workers collectively hit `rate`, not `rate * concurrency`
+  each. Don't give each worker its own independent timer; that was a real
+  bug once (each worker paced itself independently, so a
+  `concurrency: 10, rate: 10` target actually fired at ~100 req/s). Any
+  change to pacing must keep the single-dispatcher-channel design.
+- In `-mode=worker` (`main.go`'s `runWorkerMode`), **stdout is the JSON-RPC
+  response channel back to the coordinator** — never call `printPlan`/
+  `printReport`/`runTUI` or otherwise write human-readable text to stdout
+  in that code path, or it corrupts the coordinator's JSON decode. All
+  worker-side diagnostics go to stderr only.
+- `scaleConfig` (used by both `montecarlo.go` and `distributed.go`'s
+  `splitConfig`) does not copy `cfg.MonteCarlo` — this is why distributed
+  mode explicitly rejects configs that also set `monte_carlo`, instead of
+  silently dropping it.
 
 ## Build / run / test
 
@@ -72,7 +90,10 @@ See `monitoring/` for Prometheus/Grafana/Alertmanager config and
 
 - Minimal dependencies: stdlib + `github.com/prometheus/client_golang` +
   `gopkg.in/yaml.v3` + `github.com/charmbracelet/huh` (interactive TUI only,
-  `tui.go`). Don't reach for a new dependency without a strong reason.
+  `tui.go`) + `golang.org/x/crypto/ssh` (distributed mode only,
+  `distributed.go`/`nodes.go` — no stdlib SSH client exists, the one
+  justified exception so far). Don't reach for a new dependency without a
+  strong reason.
 - No inline request bodies in config — `body_file` only, resolved relative
   to the config file's own directory (see `resolveSpec` in `config.go`).
 - Keep `gofmt`-clean and `go vet`-clean; there's a GitHub Actions CI

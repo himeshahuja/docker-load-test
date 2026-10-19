@@ -112,6 +112,15 @@ configured threshold. The report brackets the breaking point between the
 highest level that passed every trial and the lowest level that broke
 every trial. `levels` must be non-empty and strictly positive.
 
+## Distributed mode (`nodes.yaml`) is out of scope here
+
+`-nodes=nodes.yaml` (SSH-orchestrated multi-node load generation, see
+`README.md`'s "Distributed mode" section) uses a separate `nodes.yaml` file
+listing worker nodes — not the simulation config this skill authors. The
+simulation config passed via `-config` is unchanged in distributed mode
+(same schema as everywhere else); only note that it currently can't also
+set `monte_carlo` when run with `-nodes`.
+
 ## Naming and reporting
 
 Every target's stats are keyed by its `name`. Every flow step's stats are

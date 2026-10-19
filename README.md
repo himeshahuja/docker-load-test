@@ -23,6 +23,8 @@ loadtest                                   # interactive: launch the TUI
 |-------------------|---------|-----------------------------------------------------------|
 | `-config`         | ``      | Path to the YAML simulation config. Omit to launch the interactive TUI instead |
 | `-metrics-addr`   | ``      | Override the config's `metrics_addr`                       |
+| `-nodes`          | ``      | Path to a `nodes.yaml` (see [Distributed mode](#distributed-mode)) — dispatches the config over SSH to these worker nodes instead of running locally |
+| `-mode`           | ``      | Internal — set to `worker` by a coordinator; not a flag you pass yourself |
 
 ### Interactive TUI
 
@@ -208,6 +210,59 @@ it) to expose a Prometheus `/metrics` endpoint while the simulation runs.
 | `loadtest_response_bytes_total`      | counter   | Total response bytes read, labeled by `target`           |
 | `loadtest_concurrency`               | gauge     | Active worker count per target                            |
 | `loadtest_flow_active_users`         | gauge     | Virtual users currently mid-flow, labeled by `flow`        |
+
+## Distributed mode
+
+A single machine's throughput ceiling is whatever one box's CPU/NIC can
+push. Distributed mode spreads the same config across multiple worker
+nodes over SSH, each generating its own share of the load, and merges
+their results into one combined report — same output format as a
+single-machine run.
+
+```
+loadtest -config configs/simulation.example.yaml -nodes nodes.yaml
+```
+
+`nodes.yaml`:
+
+```yaml
+nodes:
+  - host: 10.0.0.5
+    user: deploy
+    key: ~/.ssh/id_ed25519      # unencrypted key file
+  - host: 10.0.0.6
+    user: deploy
+    agent: true                  # or use ssh-agent instead (supports encrypted keys)
+    remote_path: /usr/local/bin/loadtest   # default: "loadtest" (looked up on $PATH)
+    known_hosts: ~/.ssh/known_hosts         # default: ~/.ssh/known_hosts
+```
+
+The coordinator splits the config's `rate`/`concurrency` evenly across the
+listed nodes (an N-node run asks each node for 1/N of the load), SSHes into
+each one, and runs it there as `<remote_path> -mode=worker`.
+
+Prerequisites:
+- **Host key trust**: nodes must already be in your `known_hosts` (run
+  `ssh-keyscan -H <host> >> ~/.ssh/known_hosts` first) — there's no
+  insecure "skip verification" option.
+- **Auth**: `agent: true` uses `ssh-agent` (via `$SSH_AUTH_SOCK`) and
+  supports passphrase-protected keys; a `key:` path must be an unencrypted
+  private key.
+- **Matching OS/arch**: the coordinator checks each node's `uname -sm`
+  against its own `runtime.GOOS`/`GOARCH` before uploading anything, and
+  refuses to proceed on a mismatch rather than uploading a binary that
+  can't execute. If a node doesn't already have a matching `loadtest`
+  binary at `remote_path`, the coordinator uploads its own binary (hashed
+  with sha256 to skip re-uploading when it's already current).
+- **Metrics**: each node's own `metrics_addr` binds locally on that node —
+  add one Prometheus `static_configs` target per node's `host:port` to
+  scrape all of them (see `monitoring/prometheus/prometheus.yml`).
+
+Not supported yet: `monte_carlo` configs with `-nodes` (the two modes don't
+compose yet — using both returns an error), and shutdown over SSH is
+best-effort-graceful (a few seconds' grace period on Ctrl+C), not the fully
+cooperative shutdown single-machine mode gets, since SSH-protocol signal
+delivery isn't reliably honored by every `sshd`.
 
 ## Monitoring stack (Grafana + Prometheus + Alertmanager)
 
