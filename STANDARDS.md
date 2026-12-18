@@ -167,7 +167,7 @@ Every push to `main` runs the tests, builds the site and publishes it to GitHub 
 - [ ] README follows the section 5 template
 - [ ] `dev`, `test`, `build`, `preview` scripts and `deploy.yml` in place
 - [ ] Live demo page at `https://himeshahuja.github.io/<slug>/` (section 2), linked from the README badge and the repo's website field
-- [ ] Added to the `projects` list in the portfolio's `src/Portfolio.tsx` and its README
+- [ ] Added to the `projects` list in the portfolio's `src/content.ts`, with a 640x400 poster from the demo GIF at `public/work/<slug>.webp`, and to its README
 
 ## This repo
 
