@@ -187,4 +187,3 @@ Checked against this standard on 2026-12-18.
 **To do**
 
 - [ ] **Repo website field:** set it to the demo page (GitHub → About → Website) if this session's token cannot.
-- [ ] **Portfolio card:** added once the page is live.
