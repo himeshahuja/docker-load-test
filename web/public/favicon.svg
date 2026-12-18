@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Docker Load Test</title>
+  <rect width="64" height="64" rx="2" fill="#12261A"/>
+  <path d="M7 13.5H57" stroke="#E8DFCB" stroke-width="3"/>
+  <g fill="#E8DFCB">
+    <rect x="9" y="44" width="9" height="12"/>
+    <rect x="21" y="35" width="9" height="21"/>
+    <rect x="33" y="26" width="9" height="30"/>
+    <rect x="45" y="25" width="9" height="31"/>
+  </g>
+  <rect x="45" y="17" width="9" height="6" fill="#CDEB3B"/>
+</svg>

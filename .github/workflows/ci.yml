@@ -31,5 +31,8 @@ jobs:
       - name: go build
         run: go build ./...
 
+      - name: go vet (WebAssembly build for the demo page)
+        run: GOOS=js GOARCH=wasm go vet ./cmd/loadtest
+
       - name: go test
         run: go test ./... -race -v

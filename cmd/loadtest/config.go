@@ -141,18 +141,26 @@ const (
 	defaultConcurrency = 10
 )
 
+// readFile reads body_file payloads. The WebAssembly build swaps it for an
+// in-memory lookup, since a browser has no file system.
+var readFile = os.ReadFile
+
 func loadConfig(path string) (*simConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	return parseConfig(data, filepath.Dir(path))
+}
 
+// parseConfig parses and validates a YAML config. Relative body_file paths
+// resolve against configDir.
+func parseConfig(data []byte, configDir string) (*simConfig, error) {
 	var raw rawConfig
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parsing yaml: %w", err)
 	}
 
-	configDir := filepath.Dir(path)
 	cfg := &simConfig{MetricsAddr: raw.MetricsAddr}
 
 	if raw.Duration != "" {
@@ -424,7 +432,7 @@ func resolveSpec(rawURL string, rawURLs []rawWeightedURL, method string, headers
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(configDir, p)
 		}
-		data, err := os.ReadFile(p)
+		data, err := readFile(p)
 		if err != nil {
 			return requestSpec{}, fmt.Errorf("reading body_file: %w", err)
 		}

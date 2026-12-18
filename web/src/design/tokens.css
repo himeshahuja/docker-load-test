@@ -1,0 +1,12 @@
+:root {
+  --cardstock: #E8DFCB;  --cardstock-light: #F1EBDB;  --cardstock-deep: #D8CCB0;
+  --ink: #14291D;        --ink-soft: #3F5144;
+  --forest: #1F3D2B;     --forest-deep: #12261A;  --forest-mid: #2B5339;  --forest-moss: #3A6B4A;
+  --spark: #CDEB3B;
+  --on-forest: #E8DFCB;  --on-forest-soft: #B9BDA8;
+  --hairline: rgba(20, 41, 29, .3);
+  --hairline-on-forest: rgba(232, 223, 203, .28);
+  --radius: 2px;
+  --font: 'Jost', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'IBM Plex Mono', monospace;
+}

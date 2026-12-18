@@ -69,14 +69,19 @@ type result struct {
 	assertFailed bool
 }
 
-func newClient(insecure bool, timeout time.Duration, concurrency int) *http.Client {
-	transport := &http.Transport{
+// newTransport builds each client's transport. The WebAssembly build swaps
+// it for an in-page simulated server, so the rest of the engine runs as is.
+var newTransport = func(insecure bool, concurrency int) http.RoundTripper {
+	return &http.Transport{
 		MaxIdleConns:        concurrency * 2,
 		MaxIdleConnsPerHost: concurrency * 2,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: insecure},
 	}
+}
+
+func newClient(insecure bool, timeout time.Duration, concurrency int) *http.Client {
 	return &http.Client{
-		Transport: transport,
+		Transport: newTransport(insecure, concurrency),
 		Timeout:   timeout,
 	}
 }

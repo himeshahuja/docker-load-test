@@ -1,23 +1,32 @@
-# loadtest
+<p align="center">
+  <img src="web/public/favicon.svg" alt="" width="72">
+</p>
 
-A YAML-configurable HTTP traffic simulator written in Go, packaged as a
-Docker image, with a Prometheus + Grafana (+ Alertmanager) monitoring stack.
-Instead of hammering one URL, a single run drives any number of independent
-**targets** (each at its own request rate) plus multi-step **flows**
-(login → browse → checkout style user journeys), all concurrently —
-modeling a realistic mix of real user traffic rather than one repeated
-request.
+<h1 align="center">Docker Load Test</h1>
 
-See `CLAUDE.md` for an architecture/file-map overview if you're working on
-the code itself, or `.claude/skills/loadtest-config/SKILL.md` for a
-field-by-field config authoring reference.
+<p align="center">A Go load tester that drives mixed API traffic from YAML, with Prometheus and Grafana.</p>
+
+<p align="center">
+  <a href="https://himeshahuja.github.io/docker-load-test/"><img src="https://img.shields.io/badge/live_demo-open-CDEB3B?style=flat-square&labelColor=1F3D2B" alt="Live demo"></a>
+  <img src="https://img.shields.io/badge/Go-1F3D2B?style=flat-square" alt="Go">
+  <img src="https://img.shields.io/badge/Docker-1F3D2B?style=flat-square" alt="Docker">
+  <img src="https://img.shields.io/badge/Prometheus_+_Grafana-1F3D2B?style=flat-square" alt="Prometheus and Grafana">
+  <img src="https://img.shields.io/badge/tests-44_passing-3A6B4A?style=flat-square" alt="44 tests passing">
+</p>
+
+<p align="center">
+  <img src="docs/demo.gif" alt="The demo page runs the Breaking point scenario: the engine steps the load up from 1x to 16x, the requests-per-second chart climbs in steps, latency and errors jump at 16x, and the report brackets the breaking point between 8x and 16x" width="100%">
+</p>
+
+Instead of hammering one URL, a single run drives any number of **targets** (each at its own request rate) and multi-step **flows** (login → browse → checkout journeys run by virtual users), all at once, so the load looks like real traffic. Only run it against systems you own or have permission to test.
 
 ## Usage
 
-```
-loadtest -config <path-to-yaml> [flags]   # scriptable: run a config directly
-loadtest                                   # interactive: launch the TUI
-```
+- **The demo page** runs the real engine in your browser, compiled to WebAssembly, against a simulated server. Pick **Traffic mix**, **Breaking point** or **Overload**, size the server with the **Workers**, **Service time**, **Queue** and **Failures** sliders, edit the YAML if you like, and press **Run**. The dashboard and the program's own output update as it goes.
+- **On your machine,** `loadtest -config <file.yaml>` runs a config; `loadtest` with no flags opens an interactive wizard.
+- **With Docker,** `docker compose up --build` runs it against a bundled nginx, with Prometheus, Alertmanager and a Grafana dashboard at `http://localhost:3000`.
+
+### Flags
 
 | Flag              | Default | Description                                              |
 |-------------------|---------|-----------------------------------------------------------|
@@ -44,7 +53,7 @@ require hand-editing YAML (see below), but a TUI-built config can be saved
 and extended by hand afterward. The YAML path remains the one to use for
 scripting, CI, and anything using those advanced features.
 
-## Config format
+### Config
 
 ```yaml
 duration: 0             # 0 or omit to run until Ctrl+C
@@ -104,19 +113,14 @@ flows:
         think_time: 300ms-1s
 ```
 
-Both `targets` and `flows` accept any number of entries — there's no
-built-in limit, and they run fully concurrently with each other.
+Both `targets` and `flows` take any number of entries, and they all run at the same time. The main example is `configs/simulation.example.yaml`, which is also what `docker-compose.yml` runs.
 
-### Targets
-
-Each target runs its own worker pool and pacer, hitting its request spec at
+**Targets.** Each target runs its own worker pool and pacer, hitting its request spec at
 `rate` requests/sec (with `concurrency` workers). `name` defaults to
 `target-<index>` and must be unique among targets; it's also the label used
 in the final report and in Prometheus/Grafana.
 
-### Flows
-
-A flow is an ordered sequence of `steps`, run by virtual users: `rate` new
+**Flows.** A flow is an ordered sequence of `steps`, run by virtual users: `rate` new
 users are started per second (up to `concurrency` concurrently in flight),
 and each user runs every step in order, sleeping a randomized `think_time`
 before each one. Step results are reported and labeled as
@@ -124,7 +128,7 @@ before each one. Step results are reported and labeled as
 data between each other — each step's request is static, defined entirely
 in the config.
 
-### Shared request fields (targets and flow steps)
+**Request fields** (targets and flow steps):
 
 | Field | Required | Notes |
 |---|---|---|
@@ -135,20 +139,12 @@ in the config.
 | `body_file` | no | request body from a file — **no inline `body` string field**. A relative path resolves against the config file's own directory, so payloads live alongside their config (see `configs/payloads/`) |
 | `expect_status` | no | list of acceptable status codes; anything else counts as a failure (`assertion_failed`), even a 2xx outside the list |
 
-### Traffic shaping
-
-`jitter` (0–1) randomizes the pacing interval by up to that fraction in
+**Traffic shaping.** `jitter` (0–1) randomizes the pacing interval by up to that fraction in
 either direction, so requests/session-starts aren't perfectly periodic.
 Set a default under top-level `traffic_shaping.jitter`; override per
 target/flow with their own `jitter` field (`0` disables it for that one).
 
-The main example config lives at `configs/simulation.example.yaml`; it's
-used both as the documented reference and as what `docker-compose.yml`
-runs for the monitoring demo below.
-
-Only run this against systems you own or have explicit permission to test.
-
-### Monte Carlo breaking-point estimation
+### Monte Carlo breaking point
 
 A top-level `monte_carlo` section replaces the normal single steady run
 with repeated-trial breaking-point estimation: the whole `targets`/`flows`
@@ -178,40 +174,49 @@ point between the highest level that passed every trial and the lowest
 level that broke every trial. See `configs/monte-carlo.example.yaml` for a
 runnable example (`loadtest -config configs/monte-carlo.example.yaml`).
 
-## Build, run, test
+### Docker and the monitoring stack
 
-```
-go build -o loadtest ./cmd/loadtest
-go vet ./...
-gofmt -l .              # must print nothing
-go test ./... -race
-./loadtest -config configs/simulation.example.yaml
-```
-
-A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the same
-gofmt/vet/build/test steps on every push and PR to `main`.
-
-## Docker
-
-```
+```sh
 docker build -t loadtest .
 docker run --rm -v $(pwd)/configs:/configs:ro loadtest -config /configs/simulation.example.yaml
 ```
 
-## Metrics
+`docker-compose.yml` wires up the simulator, Prometheus (with alerting
+rules), Alertmanager, and a provisioned Grafana dashboard so you can watch
+a mixed-traffic run live, broken down per target and per flow:
 
-Set `metrics_addr` in the config (or pass `-metrics-addr :9090` to override
-it) to expose a Prometheus `/metrics` endpoint while the simulation runs.
+```
+docker-compose up --build
+```
 
-| Metric                              | Type      | Description                                            |
-|--------------------------------------|-----------|----------------------------------------------------------|
-| `loadtest_requests_total`            | counter   | Labeled by `target` (or `"<flow>.<step>"`) and `outcome` (`success`, `error_status`, `error_transport`, `assertion_failed`) |
-| `loadtest_request_duration_seconds`  | histogram | Per-request latency, labeled by `target`                |
-| `loadtest_response_bytes_total`      | counter   | Total response bytes read, labeled by `target`           |
-| `loadtest_concurrency`               | gauge     | Active worker count per target                            |
-| `loadtest_flow_active_users`         | gauge     | Virtual users currently mid-flow, labeled by `flow`        |
+- Grafana: http://localhost:3000 (anonymous viewer access enabled; login `admin`/`admin` to edit)
+- Prometheus: http://localhost:9091
+- Alertmanager: http://localhost:9093
+- Raw metrics: http://localhost:9090/metrics
 
-## Distributed mode
+By default the stack runs `configs/simulation.example.yaml` against a
+bundled local `nginx` container, so `docker-compose up` works standalone as
+a demo (expect some 404s/501s from targets like `/search`, `/login`,
+`/checkout` that a bare nginx doesn't serve — that's just exercising the
+error-outcome metrics and alert rules). Edit the target URLs inside
+`configs/simulation.example.yaml` to point the stack at your own service
+instead.
+
+The provisioned dashboard (`monitoring/grafana/dashboards/loadtest.json`)
+has three rows:
+- **per-target**: requests/sec, error rate, p95 latency, active workers, response throughput, total requests
+- **all traffic combined**: aggregate requests/sec, error rate, and p95 latency across everything
+- **flows**: active virtual users per flow, and per-step error rate/latency
+
+`monitoring/prometheus/alerts.yml` defines two rules, evaluated per target
+(which covers flow steps too, via their `"<flow>.<step>"` label):
+`LoadtestHighErrorRate` (>10% for 30s) and `LoadtestHighP95Latency` (>1s for
+30s). They fire into the bundled Alertmanager
+(`monitoring/alertmanager/alertmanager.yml`), which currently routes
+everything to a no-op `null` receiver — swap that for a real receiver
+(Slack/email/PagerDuty/webhook) to actually get notified.
+
+### Distributed mode
 
 A single machine's throughput ceiling is whatever one box's CPU/NIC can
 push. Distributed mode spreads the same config across multiple worker
@@ -264,41 +269,54 @@ best-effort-graceful (a few seconds' grace period on Ctrl+C), not the fully
 cooperative shutdown single-machine mode gets, since SSH-protocol signal
 delivery isn't reliably honored by every `sshd`.
 
-## Monitoring stack (Grafana + Prometheus + Alertmanager)
+## Implementation
 
-`docker-compose.yml` wires up the simulator, Prometheus (with alerting
-rules), Alertmanager, and a provisioned Grafana dashboard so you can watch
-a mixed-traffic run live, broken down per target and per flow:
+- **Pacing:** each target has one pacer goroutine that ticks at `rate` (with optional jitter) on a single channel shared by its whole worker pool, so `concurrency` workers together make `rate` requests a second, not `rate` each (`pacer.go`).
+- **Traffic:** targets run a worker pool each; flows start virtual users at their own rate, up to `concurrency` at once, and each user runs the steps in order with a random think time before each (`simulation.go`). Every request is timed and checked against `expect_status` (`request.go`).
+- **Results:** each target and flow step keeps every latency for the end-of-run percentiles and status counts (`stats.go`), and the same results feed Prometheus counters, a latency histogram and gauges (`metrics.go`) for the Grafana dashboard.
+- **Breaking point:** Monte Carlo mode scales every rate and concurrency by each level, runs the trials, and brackets the breaking point between the highest level that passed every trial and the lowest that broke every one (`montecarlo.go`).
+- **Distributed:** the coordinator splits the load evenly across nodes, ships the resolved config as JSON over SSH, runs `loadtest -mode=worker` on each, and merges their results into one report (`distributed.go`, `wire.go`).
+- **Demo page:** `cmd/loadtest/wasm.go` builds the same package for the browser (`GOOS=js GOARCH=wasm`). It swaps two things only: the HTTP transport, for a simulated server (a pool of workers, a bounded queue that answers 503 when full, and log-normal service times that are longer for search, login, checkout and upload), and `body_file` reads, for the files in `configs/payloads/`. The page in `web/` reads the program's stdout and samples its Prometheus registry twice a second, working out the dashboard's rates and `histogram_quantile` p95 the same way Grafana does.
 
+### Metrics
+
+| Metric                              | Type      | Description                                            |
+|--------------------------------------|-----------|----------------------------------------------------------|
+| `loadtest_requests_total`            | counter   | Labeled by `target` (or `"<flow>.<step>"`) and `outcome` (`success`, `error_status`, `error_transport`, `assertion_failed`) |
+| `loadtest_request_duration_seconds`  | histogram | Per-request latency, labeled by `target`                |
+| `loadtest_response_bytes_total`      | counter   | Total response bytes read, labeled by `target`           |
+| `loadtest_concurrency`               | gauge     | Active worker count per target                            |
+| `loadtest_flow_active_users`         | gauge     | Virtual users currently mid-flow, labeled by `flow`        |
+
+## Development
+
+```sh
+go build -o loadtest ./cmd/loadtest
+go vet ./...
+gofmt -l .              # must print nothing
+go test ./... -race     # config, pacing, requests, stats, metrics, Monte Carlo, nodes, wire format, distributed
+./loadtest -config configs/simulation.example.yaml
 ```
-docker-compose up --build
+
+The demo page needs Go and Node:
+
+```sh
+cd web
+npm install
+npm run dev     # builds the engine to WebAssembly, then starts a dev server
+npm test        # the dashboard maths: rates, histogram_quantile, Monte Carlo report parsing
+npm run build   # WebAssembly engine, type check, production build in web/dist/
 ```
 
-- Grafana: http://localhost:3000 (anonymous viewer access enabled; login `admin`/`admin` to edit)
-- Prometheus: http://localhost:9091
-- Alertmanager: http://localhost:9093
-- Raw metrics: http://localhost:9090/metrics
+| Path | What it holds |
+| --- | --- |
+| `cmd/loadtest/` | The engine, one file per concern; `CLAUDE.md` has the full file map |
+| `cmd/loadtest/wasm.go` | The browser entry point and simulated server |
+| `configs/` | Example configs and request payloads |
+| `monitoring/` | Prometheus, Alertmanager and Grafana provisioning |
+| `web/src/engine.ts` | Loads the WebAssembly engine and captures its output |
+| `web/src/metrics.ts` | The Grafana panels' maths |
+| `web/src/presets.ts` | The demo scenarios |
+| `web/src/design/` | Cardstock & Forest components (see `DESIGN.md`) |
 
-By default the stack runs `configs/simulation.example.yaml` against a
-bundled local `nginx` container, so `docker-compose up` works standalone as
-a demo (expect some 404s/501s from targets like `/search`, `/login`,
-`/checkout` that a bare nginx doesn't serve — that's just exercising the
-error-outcome metrics and alert rules). Edit the target URLs inside
-`configs/simulation.example.yaml` to point the stack at your own service
-instead.
-
-The provisioned dashboard (`monitoring/grafana/dashboards/loadtest.json`)
-has three rows:
-- **per-target**: requests/sec, error rate, p95 latency, active workers, response throughput, total requests
-- **all traffic combined**: aggregate requests/sec, error rate, and p95 latency across everything
-- **flows**: active virtual users per flow, and per-step error rate/latency
-
-### Alerting
-
-`monitoring/prometheus/alerts.yml` defines two rules, evaluated per target
-(which covers flow steps too, via their `"<flow>.<step>"` label):
-`LoadtestHighErrorRate` (>10% for 30s) and `LoadtestHighP95Latency` (>1s for
-30s). They fire into the bundled Alertmanager
-(`monitoring/alertmanager/alertmanager.yml`), which currently routes
-everything to a no-op `null` receiver — swap that for a real receiver
-(Slack/email/PagerDuty/webhook) to actually get notified.
+`ci.yml` runs gofmt, vet, build and the race-enabled tests on every push and pull request. `deploy.yml` builds the demo page and publishes it to GitHub Pages on every push to `main`.

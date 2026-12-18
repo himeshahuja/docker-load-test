@@ -121,6 +121,18 @@ simulation config passed via `-config` is unchanged in distributed mode
 (same schema as everywhere else); only note that it currently can't also
 set `monte_carlo` when run with `-nodes`.
 
+## Configs for the demo page (`web/src/presets.ts`)
+
+The demo page's scenarios use this same schema, parsed by the real
+`parseConfig` in the browser. Extra limits there: `body_file` can only name
+`payloads/login.json`, `payloads/checkout.json` or `payloads/upload.json`
+(read from `configs/payloads/`); `duration` is capped at 60s (0 means 60s);
+a `monte_carlo` run may take at most 120s in total (trials × levels ×
+trial_duration); `metrics_addr` is ignored (the page reads the registry
+directly). URL hosts don't matter: every request goes to the in-page
+simulated server, whose cost depends on the path (`/search` 1.5×, `/login`
+2×, `/checkout` 3×, `/upload` 4×, anything else 1×).
+
 ## Naming and reporting
 
 Every target's stats are keyed by its `name`. Every flow step's stats are

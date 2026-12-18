@@ -1,3 +1,5 @@
+//go:build !js
+
 // Command loadtest simulates realistic mixed API traffic from a YAML config:
 // any number of independent target endpoints (each at its own request
 // rate) plus multi-step user flows (login -> browse -> checkout style

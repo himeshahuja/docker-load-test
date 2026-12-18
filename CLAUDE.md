@@ -1,4 +1,4 @@
-# loadtest
+# loadtest (repo: docker-load-test)
 
 A YAML-configurable HTTP traffic simulator (Go), packaged as a Docker image,
 with a Prometheus + Grafana monitoring stack via docker-compose.
@@ -40,6 +40,7 @@ Single Go binary, one file per concern — `main.go` is only the entry point
 | `report.go` | Console output formatting (start-of-run plan, end-of-run report) |
 | `nodes.go` | Distributed mode: `nodeConfig`, `loadNodes` parses a standalone `nodes.yaml` (SSH host/user/key-or-agent/remote path) |
 | `wire.go` | JSON-serializable mirror of a *resolved* `simConfig` (`wireConfig`/`toWire`/`fromWire`) for shipping a config to a worker over SSH stdin — needed because `resolveSpec` already inlined `body_file` bytes, so there's no YAML path left to resolve remotely |
+| `wasm.go` | `js && wasm` only: the browser entry point for the demo page. Swaps `newTransport` for an in-page simulated server and `readFile` for in-memory payloads, exposes `loadtest.start/stop/gather` to JS, and runs the normal `printPlan`/`runSimulation`/`printReport` or `runMonteCarlo` paths |
 | `distributed.go` | Coordinator/worker orchestration over SSH (`golang.org/x/crypto/ssh`): `splitConfig` (reuses `scaleConfig`), `dialSSH`/`ensureBinary`/`runWorker`, `runCoordinator` |
 
 Every non-trivial file above has a matching `_test.go` (`config_test.go`,
@@ -47,6 +48,8 @@ Every non-trivial file above has a matching `_test.go` (`config_test.go`,
 `montecarlo_test.go`, `nodes_test.go`, `wire_test.go`, `distributed_test.go`)
 — extend the matching test file when you change a file's behavior, don't
 just add ad hoc manual verification.
+
+`main.go` and `tui.go` are `//go:build !js` (bubbletea can't build for the browser); everything else builds for both. Two package-level hooks exist only so the WebAssembly build can swap them: `newTransport` in `request.go` and `readFile` in `config.go` (`loadConfig` is `os.ReadFile` + `parseConfig(data, dir)`). Keep both as plain defaults for the CLI.
 
 **Important gotchas:**
 - `pacer` gates a *shared* budget across a target's whole worker pool — it
@@ -75,6 +78,18 @@ gofmt -l .            # must be empty
 go test ./... -race
 ./loadtest -config configs/simulation.example.yaml
 ```
+
+## Demo page (`web/`)
+
+React + TypeScript + Vite, Cardstock & Forest (`DESIGN.md`). `npm run build` first runs
+`scripts/build-wasm.sh` (`GOOS=js GOARCH=wasm go build ../cmd/loadtest` into
+`web/public/loadtest.wasm`, plus Go's `wasm_exec.js`; both gitignored).
+`src/engine.ts` loads it and captures stdout, `src/metrics.ts` reproduces the
+Grafana panels' PromQL (rate, histogram_quantile) from registry samples,
+`src/presets.ts` holds the scenarios. `npm test` covers `metrics.ts`.
+`.github/workflows/deploy.yml` publishes `web/dist/` to GitHub Pages. If you
+change what the engine prints (e.g. the Monte Carlo level line), update
+`parseLevels` in `web/src/metrics.ts` and its test.
 
 ## Docker / monitoring stack
 

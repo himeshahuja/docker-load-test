@@ -175,15 +175,16 @@ Checked against this standard on 2026-12-18.
 
 **Already standard**
 
-- **Tests and CI:** Go tests for every file under `cmd/loadtest/`, with `gofmt`, `go vet` and `go test -race` in `.github/workflows/ci.yml`.
+- **Name:** `docker-load-test` / Docker Load Test in the repo, README, page and favicon. The Go module and binary stay `loadtest`, the command's own name.
+- **Public repo** with a live demo page at `https://himeshahuja.github.io/docker-load-test/`.
+- **Live demo page:** the non-web case, in `web/`. It runs the real engine compiled to WebAssembly (`cmd/loadtest/wasm.go`), so every number on it is produced by the project's own code. Only the network is simulated: requests go to an in-page server model instead of a real host. `deploy.yml` builds the engine and the page and publishes `web/dist/`.
+- **Design:** Cardstock & Forest in `web/src/design/`. The dashboard sits on forest-deep with cardstock series and the all-traffic line as the spark. The bundled Grafana dashboard uses cardstock shades per target and spark for the all-traffic panels.
+- **Favicon:** `web/public/favicon.svg` (the page's `public/`, since the repo root is the Go module): four load bars rising to a ceiling; the one that reaches it is topped in spark.
+- **Demo GIF:** `docs/demo.gif` runs the Breaking point scenario on the demo page.
+- **README:** section 5 template; the config reference sits under Usage, and `.claude/skills/loadtest-config/SKILL.md` keeps the field-by-field reference.
+- **Tests and CI:** Go tests for every file under `cmd/loadtest/`, with `gofmt`, `go vet` (also for the WebAssembly build) and `go test -race` in `ci.yml`; `web/tests/` checks the dashboard maths.
 
 **To do**
 
-- [ ] **Name:** the slug is `docker-load-test` / Docker Load Test. Rename the GitHub repo from `DockerLoadTest` (Settings → General → Repository name), and retitle the README from "loadtest". The Go module and binary can stay `loadtest`, as the command's own name.
-- [ ] **Public repo:** the repo is private, so GitHub Pages cannot publish its demo page on the free plan (section 2). Make it public before the page goes up.
-- [ ] **Live demo page:** none. This is the non-web case: build `web/` and publish it to `https://himeshahuja.github.io/docker-load-test/`. Show a real run: targets and flows at their rates, latency percentiles over time, and a Monte Carlo breaking-point search, driven by a TypeScript port of the pacer and simulation checked against the Go tests, or by replaying real recorded runs.
-- [ ] **Design:** add `src/design/` to the `web/` app, and give the bundled Grafana dashboard the palette.
-- [ ] **Favicon:** none. Draw one to section 3.
-- [ ] **Demo GIF:** none. Record the demo page, or a real run in the palette terminal.
-- [ ] **README:** rewrite to the section 5 template. The config reference can move to a `###` under Usage or stay in `.claude/skills/loadtest-config/SKILL.md`.
-- [ ] **Portfolio card:** add Docker Load Test to the portfolio once the page is live.
+- [ ] **Repo website field:** set it to the demo page (GitHub → About → Website) if this session's token cannot.
+- [ ] **Portfolio card:** added once the page is live.

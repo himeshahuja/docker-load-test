@@ -17,7 +17,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "reqps" }, "overrides": [] }
     },
     {
       "id": 2,
@@ -30,7 +30,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
     },
     {
       "id": 3,
@@ -43,7 +43,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "s" }, "overrides": [] }
     },
     {
       "id": 4,
@@ -56,7 +56,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "short" }, "overrides": [] }
     },
     {
       "id": 5,
@@ -69,7 +69,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "Bps" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "Bps" }, "overrides": [] }
     },
     {
       "id": 6,
@@ -82,7 +82,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "#E8DFCB" }, "unit": "short" }, "overrides": [] }
     },
     {
       "id": 20,
@@ -103,7 +103,7 @@
           "legendFormat": "all traffic"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "#CDEB3B" }, "unit": "reqps" }, "overrides": [] }
     },
     {
       "id": 22,
@@ -116,7 +116,7 @@
           "legendFormat": "error rate %"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "#CDEB3B" }, "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
     },
     {
       "id": 23,
@@ -129,7 +129,7 @@
           "legendFormat": "p95"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "#CDEB3B" }, "unit": "s" }, "overrides": [] }
     },
     {
       "id": 30,
@@ -150,7 +150,7 @@
           "legendFormat": "{{flow}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "short" }, "overrides": [] }
     },
     {
       "id": 32,
@@ -163,7 +163,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "percent", "max": 100, "min": 0 }, "overrides": [] }
     },
     {
       "id": 33,
@@ -176,7 +176,7 @@
           "legendFormat": "{{target}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": { "defaults": { "color": { "mode": "shades", "fixedColor": "#E8DFCB" }, "unit": "s" }, "overrides": [] }
     }
   ]
 }
