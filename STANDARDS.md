@@ -1,6 +1,6 @@
 # Standards
 
-Every project in the portfolio follows the same structure, so any repo reads like the others. This file covers naming, files, the live demo page, the favicon, the demo GIF and the README. The visual language is in [`DESIGN.md`](DESIGN.md) (Cardstock & Forest). Both files are identical in every repo except the **This repo** section at the end of this one.
+Every project in the portfolio follows the same structure, so any repo reads like the others. This file covers naming, files, the live demo page, the favicon, the demo GIF, the README and the GitHub description. The visual language is in [`DESIGN.md`](DESIGN.md) (Cardstock & Forest). Both files are identical in every repo except the **This repo** section at the end of this one.
 
 Projects in the portfolio: `map-pathfinder`, `neuro-drift`, `raft-consensus`, `ai-minesweeper`, `wordle-solver`, `2048-solver`, `load-balancer`, `maze-solver`, `rubiks-cube`, `limit-order-book`, `coach`, `docker-load-test`, and the portfolio itself, `himeshahuja.github.io`.
 
@@ -156,7 +156,18 @@ Every push to `main` runs the tests, builds the site and publishes it to GitHub 
 - **Credits** for data or libraries that require it (for example "Map data © OpenStreetMap contributors") go on the last line, after Development.
 - Write about what a reader can try first, and keep anything that is only true on your machine out of the README.
 
-## 6. New project checklist
+## 6. GitHub description
+
+Every repo has a description and a website on GitHub (the **About** box beside the code, or `gh repo edit`), not just a README. They are what people see in search results, on your profile and in link previews, before they open the README.
+
+- **Description:** the README's tagline, word for word. One plain sentence of at most 140 characters that says what the project is and what you can do with it. No emoji, and no "This repo…". Change the tagline and the description together.
+- **Website:** the live demo page, `https://himeshahuja.github.io/<slug>/` (the portfolio uses the site root). A project without a demo page yet leaves it empty until the page is live.
+
+```sh
+gh repo edit himeshahuja/<slug> --description "<the README tagline>" --homepage "https://himeshahuja.github.io/<slug>/"
+```
+
+## 7. New project checklist
 
 - [ ] Repo, folder and `package.json` named with the lowercase hyphenated slug
 - [ ] Display name matches the slug in the README, `<title>`, favicon and portfolio card
@@ -165,6 +176,7 @@ Every push to `main` runs the tests, builds the site and publishes it to GitHub 
 - [ ] `public/favicon.svg` drawn to section 3 and linked from `index.html`
 - [ ] `docs/demo.gif` recorded to section 4
 - [ ] README follows the section 5 template
+- [ ] GitHub description set to the README tagline, and the website field to the live demo (section 6)
 - [ ] `dev`, `test`, `build`, `preview` scripts and `deploy.yml` in place
 - [ ] Live demo page at `https://himeshahuja.github.io/<slug>/` (section 2), linked from the README badge and the repo's website field
 - [ ] Added to the `projects` list in the portfolio's `src/content.ts`, with a 640x400 poster from the demo GIF at `public/work/<slug>.webp`, and to its README
