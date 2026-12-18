@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Paper } from './design';
-import { type Sample, type ServerModel, gather, loadEngine, startRun } from './engine';
+import { Button } from './design';
+import { type Engine as EngineApi, type Sample, type ServerModel, loadEngine } from './engine';
 import { type Point, WINDOW_S, gauges, parseLevels, pointAt, windowOf } from './metrics';
 import { FILES, PRESETS } from './presets';
 import { type Line, LineChart } from './components/LineChart';
@@ -11,7 +11,6 @@ const TICK_MS = 500;
 const SPAN = 120;
 
 type Engine = { state: 'loading'; progress: number } | { state: 'ready' } | { state: 'error'; message: string };
-type Api = Awaited<ReturnType<typeof loadEngine>>;
 
 const SLIDERS: { key: keyof ServerModel; label: string; min: number; max: number; step: number; show: (v: number) => string }[] = [
   { key: 'workers', label: 'Workers', min: 1, max: 32, step: 1, show: (v) => `${v}` },
@@ -36,7 +35,7 @@ export default function App() {
   const [output, setOutput] = useState('');
   const [history, setHistory] = useState<Record<string, Point>[]>([]);
   const [users, setUsers] = useState<Record<string, number>>({});
-  const api = useRef<Api | null>(null);
+  const api = useRef<EngineApi | null>(null);
   const samples = useRef<Sample[]>([]);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const outRef = useRef<HTMLPreElement>(null);
@@ -58,17 +57,20 @@ export default function App() {
     setServer(p.server);
   };
 
-  const tick = () => {
+  // One sample in flight at a time: if the engine is slow to answer, skip a tick.
+  const asking = useRef(false);
+  const tick = async () => {
     const a = api.current;
-    if (!a) return;
-    const s = gather(a);
+    if (!a || asking.current) return;
+    asking.current = true;
+    const s = await a.gather().finally(() => { asking.current = false; });
     samples.current.push(s);
     const w = windowOf(samples.current);
     if (w) setHistory((h) => [...h, pointAt(...w)].slice(-SPAN));
     setUsers(gauges(s, 'loadtest_flow_active_users', 'flow'));
   };
 
-  const run = () => {
+  const run = async () => {
     const a = api.current;
     if (!a || running) return;
     samples.current = [];
@@ -76,18 +78,18 @@ export default function App() {
     setUsers({});
     let text = '';
     setOutput('');
-    const err = startRun(a, yaml, server, FILES,
+    setRunning(true);
+    const err = await a.start(yaml, server, FILES,
       (chunk) => { text += chunk; setOutput(text); },
       () => {
         if (timer.current) clearInterval(timer.current);
         timer.current = null;
-        tick();
+        void tick();
         setRunning(false);
       });
-    if (err) { setOutput(`Error: ${err}\n`); return; }
-    setRunning(true);
-    tick();
-    timer.current = setInterval(tick, TICK_MS);
+    if (err) { setOutput(`Error: ${err}\n`); setRunning(false); return; }
+    void tick();
+    timer.current = setInterval(() => void tick(), TICK_MS);
   };
 
   const stop = () => api.current?.stop();
@@ -105,7 +107,9 @@ export default function App() {
   const ready = engine.state === 'ready';
 
   return (
-    <Paper>
+    // Paper grain is a small tiled image (styles.css), not a live filter: phones
+    // would repaint a full-screen filter on every scroll and every chart update.
+    <div className="paper">
       <header className="intro">
         <div className="label"><span className="label__mark" />Go · WebAssembly</div>
         <h1>Docker Load Test</h1>
@@ -187,6 +191,6 @@ export default function App() {
         <a href="https://github.com/himeshahuja/docker-load-test">Source on GitHub</a>
         <span>Outside the browser: Docker, real HTTP, Prometheus and Grafana, and distributed runs over SSH.</span>
       </footer>
-    </Paper>
+    </div>
   );
 }
